@@ -7,16 +7,15 @@ use std::sync::{Arc, Mutex};
 use harness_agent::persistence::save_session;
 use harness_agent::session_store;
 use harness_agent::{
-    confirm_plan as confirm_plan_loop, reject_plan as reject_plan_loop,
-    rewind_to_checkpoint as rewind_session, run_turn, AgentMode, ApprovalDecision,
-    HarnessSnapshot, LocalProvider, TimelineEntry,
+    reject_plan as reject_plan_loop, rewind_to_checkpoint as rewind_session, AgentMode,
+    ApprovalDecision, HarnessSnapshot,
 };
 use harness_ai::{
-    probe_openai, ChatMessage, ModelProvider, OpenAiProvider, ProviderConfig,
-    ProviderConfigInput, ProviderProbe, PublicProviderConfig,
+    probe_openai, ChatMessage, ProviderConfig, ProviderConfigInput, ProviderProbe,
+    PublicProviderConfig,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::document::SharedDocumentState;
 use crate::sandbox::sandbox_root;
@@ -109,41 +108,14 @@ pub(crate) fn publish(
     let _ = app.emit(HARNESS_EVENT, payload);
 }
 
-fn config_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_config_dir()
-        .ok()
-        .map(|dir| dir.join("provider.json"))
-}
+mod export;
+mod jobs;
+mod provider;
 
-pub fn load_provider_config(app: &AppHandle) -> ProviderConfig {
-    let env_config = ProviderConfig::from_env();
-    let mut config = env_config.clone();
-    if let Some(path) = config_path(app) {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Ok(saved) = serde_json::from_str::<ProviderConfig>(&text) {
-                let saved = saved.normalize_legacy_settings();
-                if saved.validate().is_ok() {
-                    config = ProviderConfig::apply_env_fallback(saved, &env_config);
-                }
-            }
-        }
-    }
-    config
-}
-
-fn save_provider_config(app: &AppHandle, config: &ProviderConfig) -> Result<(), String> {
-    let Some(path) = config_path(app) else {
-        return Ok(());
-    };
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create config directory: {err}"))?;
-    }
-    let text = serde_json::to_string_pretty(config)
-        .map_err(|err| format!("failed to encode provider config: {err}"))?;
-    std::fs::write(&path, text).map_err(|err| format!("failed to save provider config: {err}"))
-}
+pub use export::ConversationExport;
+pub use provider::load_provider_config;
+use jobs::{spawn_agent_job, AgentJob};
+use provider::{build_provider, save_provider_config};
 
 #[tauri::command]
 pub fn get_harness_state(agent: State<'_, AgentState>) -> Result<HarnessSnapshot, String> {
@@ -464,120 +436,6 @@ pub fn rewind_checkpoint(
     publish(&app, &agent.snapshot, &agent.seq, &snapshot);
     Ok(snapshot)
 }
-
-fn build_provider(config: &ProviderConfig) -> Result<Box<dyn ModelProvider>, String> {
-    if config.is_openai() {
-        Ok(Box::new(OpenAiProvider::new(config.clone())?))
-    } else {
-        Ok(Box::new(LocalProvider::new()))
-    }
-}
-
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        (*message).to_string()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else {
-        "unknown panic".to_string()
-    }
-}
-
-enum AgentJob {
-    Turn(String),
-    ConfirmPlan,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_agent_job(
-    app: AppHandle,
-    shared_snapshot: Arc<Mutex<HarnessSnapshot>>,
-    shared_messages: Arc<Mutex<Vec<ChatMessage>>>,
-    shared_seq: Arc<AtomicU64>,
-    shared_host: Arc<Mutex<Option<harness_viz::ViewportHost>>>,
-    shared_approvals: Arc<ApprovalRegistry>,
-    shared_documents: SharedDocumentState,
-    sandbox: PathBuf,
-    immediate: HarnessSnapshot,
-    history: Vec<ChatMessage>,
-    config: ProviderConfig,
-    provider: Box<dyn ModelProvider>,
-    job: AgentJob,
-) -> Result<(), String> {
-    let fallback_snapshot = Arc::clone(&shared_snapshot);
-    let fallback_seq = Arc::clone(&shared_seq);
-    let response = immediate.clone();
-    publish(&app, &shared_snapshot, &shared_seq, &immediate);
-    let session_directory = sandbox.join("sessions");
-    let app_handle = app.clone();
-    let spawn_result = std::thread::Builder::new()
-        .name("harness-agent".to_string())
-        .spawn(move || {
-            let mut snapshot = immediate;
-            let mut history = history;
-            let mut executor =
-                ViewportTools::new(shared_host, sandbox, shared_approvals, shared_documents);
-            let mut emit = |snap: &HarnessSnapshot| {
-                publish(&app_handle, &shared_snapshot, &shared_seq, snap);
-            };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
-                AgentJob::Turn(prompt) => run_turn(
-                    &mut snapshot,
-                    &mut history,
-                    &config,
-                    provider.as_ref(),
-                    &prompt,
-                    &mut executor,
-                    &mut emit,
-                ),
-                AgentJob::ConfirmPlan => confirm_plan_loop(
-                    &mut snapshot,
-                    &mut history,
-                    &config,
-                    provider.as_ref(),
-                    &mut executor,
-                    &mut emit,
-                ),
-            }));
-            let failure = match result {
-                Ok(Ok(())) => None,
-                Ok(Err(err)) => Some(format!("Agent loop failed: {err}")),
-                Err(payload) => Some(format!(
-                    "Agent loop panicked: {}",
-                    panic_message(payload.as_ref())
-                )),
-            };
-            if let Some(message) = failure {
-                snapshot.busy = false;
-                snapshot.push_entry(TimelineEntry {
-                    kind: "assistant".to_string(),
-                    title: "Agent".to_string(),
-                    body: message,
-                    status: "error".to_string(),
-                    meta: "failed".to_string(),
-                    ..Default::default()
-                });
-            }
-            snapshot.busy = false;
-            let _ = save_session(&session_directory, &snapshot, &history);
-            if let Ok(mut messages) = shared_messages.lock() {
-                *messages = history;
-            }
-            emit(&snapshot);
-        });
-    if let Err(err) = spawn_result {
-        let restored = if let Ok(mut snapshot) = fallback_snapshot.lock() {
-            snapshot.busy = false;
-            snapshot.clone()
-        } else {
-            response
-        };
-        publish(&app, &fallback_snapshot, &fallback_seq, &restored);
-        return Err(format!("failed to start agent thread: {err}"));
-    }
-    Ok(())
-}
-
 #[tauri::command]
 pub fn submit_prompt(
     app: AppHandle,
@@ -636,15 +494,6 @@ pub fn submit_prompt(
     Ok(immediate)
 }
 
-#[derive(Clone, Serialize)]
-pub struct ConversationExport {
-    pub file: String,
-    pub relative_path: String,
-    pub path: String,
-    pub bytes: u64,
-    pub listing: crate::sandbox::SandboxListing,
-}
-
 #[tauri::command]
 pub fn export_conversation_markdown(
     app: AppHandle,
@@ -660,31 +509,6 @@ pub fn export_conversation_markdown(
         .lock()
         .map_err(|_| "agent messages lock poisoned".to_string())?
         .clone();
-    let markdown = harness_agent::transcript::render_markdown(&snapshot, &messages);
-    let root = crate::sandbox::ensure_dirs(&sandbox_root(&app))?;
-    let exports = root.join("exports");
-    let file_name = format!(
-        "conversation-{}-{}.md",
-        harness_agent::transcript::file_stamp(),
-        snapshot.prompt_count
-    );
-    let target = crate::sandbox::unique_target(&exports, &file_name);
-    std::fs::write(&target, markdown.as_bytes())
-        .map_err(|err| format!("failed to write conversation markdown: {err}"))?;
-    let file = target
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("conversation.md")
-        .to_string();
-    let path_text = target.to_string_lossy().into_owned();
-    let display_path = path_text.strip_prefix(r"\\?\").unwrap_or(&path_text).to_string();
-    let bytes = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
-    let listing = crate::sandbox::list(&root)?;
-    Ok(ConversationExport {
-        relative_path: format!("exports/{file}"),
-        file,
-        path: display_path,
-        bytes,
-        listing,
-    })
+    let export = export::write_export(&app, &snapshot, &messages)?;
+    Ok(export)
 }

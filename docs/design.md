@@ -87,6 +87,7 @@ graph TD
 3DExplorer/
 ├── Cargo.toml                      workspace: harness-ai / harness-agent / harness-cad / harness-eval / harness-viz / apps/desktop
 ├── .gitignore / .gitattributes     Git ignore rules, LF normalization, and LFS tracking for data/occ models
+├── README.md                       项目总览、环境要求、快速开始、配置、使用、评测与开发约定
 ├── docs/
 │   ├── requirements.md             需求文档（本文档关联）
 │   └── design.md                   设计文档
@@ -106,7 +107,7 @@ graph TD
 │       └── src/{lib,viewport,platform,scenes,cad,display}.rs
 ├── apps/desktop/                   Tauri v2 桌面宿主
 │   ├── tauri.conf.json
-│   └── src/{main,document,viewport_tools,agent_host,eval_host,sandbox,platform}.rs
+│   └── src/{main,document,viewport_tools,agent_host,eval_host,sandbox,platform}.rs (+ agent_host/{provider,jobs,export}.rs)
 └── web/                            React + TypeScript 前端
     ├── package.json / vite.config.ts / index.html / tsconfig*.json
     └── src/
@@ -510,7 +511,7 @@ CadDocument {
   3. 任一步失败则反向 `shift` 恢复该标签历史栈并返回错误。
 - `present_restored`（`main.rs`）在宿主未就绪时返回 `viewport host is not ready`；`present_active_tab` 在活动标签为空时调用 `host.clear_cad()` 恢复示例场景；`clear_viewport_cad` 在宿主尚未创建时静默成功。
 
-### 8.4 Agent 宿主（`agent_host.rs`）
+### 8.4 Agent 宿主（`agent_host.rs` + `agent_host/{provider,jobs,export}.rs`）
 
 - `AgentState`：`snapshot: Arc<Mutex<HarnessSnapshot>>`、`messages: Arc<Mutex<Vec<ChatMessage>>>`、`config: Arc<Mutex<ProviderConfig>>`、`seq: Arc<AtomicU64>`、`approvals: Arc<ApprovalRegistry>`。
 - 事件发布 `publish`：更新共享快照，递增序号并 `app.emit("harness-event", { seq, snapshot })`。
@@ -521,6 +522,7 @@ CadDocument {
   - 用 `catch_unwind` 包裹 `run_turn`，失败/panic 统一转为 `Agent loop failed: ...` / `Agent loop panicked: ...` 错误条目，随后 `busy = false` 并推送；
   - 线程创建失败时回滚 `busy` 并推送恢复后的快照。
 - 提供方配置存储：`app_config_dir()/provider.json`（pretty JSON）；启动时 `load_provider_config` 先读取环境变量，再加载已保存且校验通过的配置，并通过 `apply_env_fallback` 在已保存 Key 为空时采用环境变量 Key 与对应的 DeepSeek 预设。`configure_provider` 在忙碌时返回 `cannot change the model provider while the agent is running`。
+- 子模块拆分：提供方配置读写与 `build_provider` 迁入 `agent_host/provider.rs`；后台 Agent 线程 `AgentJob` / `spawn_agent_job` 与 panic 隔离迁入 `agent_host/jobs.rs`；对话 Markdown 导出 `ConversationExport` 与写文件逻辑迁入 `agent_host/export.rs`；`agent_host.rs` 保留 `AgentState`、事件发布与 Tauri 命令入口并重导出 `load_provider_config`、`ConversationExport`。
 
 ### 8.5 视口工具执行器（`viewport_tools.rs`）
 
@@ -943,4 +945,5 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 - 共享应用内确认栏抽离：`web/src/InlineConfirmBar.tsx` 统一渲染 `alertdialog` 根节点与取消/确认按钮，`web/src/useInlineConfirm.ts` 统一管理 `pending` 状态、`disabled` 自动清除与捕获阶段 `Escape` 关闭；`SessionHistoryDialog` 与 `SandboxPanel` 复用两者并保留原作用域类名（`session-confirm*` / `sandbox-confirm*`），布局样式收敛到 `web/src/styles/confirm.css`，标题/取消/确认文案收敛到 `confirm.title` / `confirm.cancel` / `confirm.delete` / `confirm.clear`，删除两份重复的确认栏 CSS 与 i18n 键；`npm --prefix web run build`、`cargo build --release -p desktop` 通过，WebView2 CDP 复验：会话与沙箱确认栏根节点分别为 `inline-confirm session-confirm` / `inline-confirm sandbox-confirm`，`Escape` 仅关闭确认栏且弹窗/文件保留，取消保留目标，确认后归档条目/沙箱临时文件删除；复验后已还原原会话数据（22 个检查点、0 归档）并清理临时测试文件。
 - `session_store` 迁入 `harness-agent` 后的桌面 Release 冒烟验证（WebView2 CDP）：启动加载原会话（标签 `Restored CP-21 11`，状态栏 `V 377354.032`、`验证通过 5/5`）；点击“历史”打开弹窗并显示活动会话元数据（`build 模式 / 1 轮 / 48 条时间线`）；点击“归档当前会话”生成 `archive/20261222-010850-session/`（`session.json`、`workspace.json`、`checkpoints/CP-01.json`）并刷新列表为 1 条；点击“恢复”提示“已恢复归档会话。”，标签页、模型体积与验证状态保持不变且无错误提示；应用内确认栏回归：点击归档行“删除”显示“删除归档会话“创建一把精细的榔头”？”与“取消 / 确认删除”按钮，点击“取消”确认栏消失且归档保留（1 条），再次点击“删除”并点击“确认删除”后归档目录删除、列表归零并提示“已删除归档会话。”；再次归档后点击“清空归档”显示“确定删除全部 1 个归档会话？此操作不可撤销。”与“取消 / 确认清空”，派发 `Escape` 仅关闭确认栏且弹窗与归档保留，再次点击“清空归档”并点击“确认清空”后归档目录清空、列表归零并提示“已清空 1 个归档会话。”；全程无错误提示，测试后已终止进程并还原用户原会话数据（22 个检查点、0 归档、48 条时间线、43 条消息）。工作区沙箱文件删除确认栏回归（WebView2 CDP）：在 `sandbox/exports` 创建临时文件 `cdp-delete-test.txt` 并打开“工作区”Dock；点击该行“删除”后 `.sandbox-confirm-text` 显示“从沙箱中删除 exports/cdp-delete-test.txt？”，按钮为“取消 / 确认删除”；派发 `Escape` 后确认栏关闭且文件保留；再次点击“删除”并点击“取消”后确认栏关闭且文件保留；再次点击“删除”并点击“确认删除”后文件被删除、导出行数由 4 变为 3 且无错误提示；测试文件已清理，`web/src` 中不再存在 `window.confirm`。
 - 剩余大文件拆分（< 800 行余量治理）：`crates/harness-agent/src/intent.rs`（732 行）将 `Field` 与 `parse_spec` / `assign_keys` / `key_field` / `set_field` 迁入子模块 `intent/spec.rs`（163 行），`intent.rs` 降至 579 行并 `pub(crate) use spec::{key_field, Field}` 保持 `intent_edit.rs` 导入不变；`web/src/styles/design.css`（744 行）按顶层规则边界拆为 `design.css`（452 行，文档排版/卡片/步骤）与 `design-blocks.css`（292 行，图框/表格/提示框/决策卡/页脚），`web/src/styles.css` 在原位置依次导入两者；拆分前后 `npm --prefix web run build` 产物 CSS SHA-256 一致（`69CBE61C...`），`cargo check --workspace` 通过，`cargo run --release -p harness-eval -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
+- 桌面 Agent 宿主拆分与 README：`apps/desktop/src/agent_host.rs`（690 行）将提供方配置读写与 `build_provider` 迁入 `agent_host/provider.rs`（51 行）、后台 Agent 线程 `AgentJob` / `spawn_agent_job` 迁入 `agent_host/jobs.rs`（121 行）、对话 Markdown 导出 `ConversationExport` 与写文件逻辑迁入 `agent_host/export.rs`（51 行），`agent_host.rs` 降至 514 行并保持 Tauri 命令签名与行为不变；新增根目录 `README.md` 汇总架构、环境要求、快速开始、模型配置、模式与提示示例、沙箱目录、插件 manifest、评测与开发约定；`cargo check --workspace` 通过。
 
