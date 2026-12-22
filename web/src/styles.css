@@ -13,6 +13,7 @@
 @import "./styles/provider.css";
 @import "./styles/appearance.css";
 @import "./styles/design.css";
+@import "./styles/design-blocks.css";
 @import "./styles/design-svg.css";
 @import "./styles/design-turn.css";
 @import "./styles/help.css";
