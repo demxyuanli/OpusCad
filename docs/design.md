@@ -100,7 +100,7 @@ graph TD
 │   ├── harness-agent/              Agent 循环与工具系统
 │   │   └── src/{lib,runner,tools,tool_defs,tool_args,policy,session,intent,intent_edit,local_provider,text_tool_calls}.rs (+ intent/spec.rs)
 │   ├── harness-cad/                B-Rep 几何内核桥接
-│   │   └── src/{lib,spec,model,verify,feature,document,io}.rs
+│   │   └── src/{lib,spec,model,verify,feature,document,io}.rs (+ document/replay/shell.rs)
 │   ├── harness-eval/               无头评测与回归基准
 │   │   └── src/{lib,main,executor,provider,scenarios,verification,report}.rs (+ verification/{helpers,envelopes,features,viewport}.rs)
 │   └── harness-viz/                渲染引擎桥接
@@ -949,4 +949,5 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 - 视口工具执行器拆分：`apps/desktop/src/viewport_tools.rs`（689 行）将检查点文件读写（`CheckpointFile` / `checkpoint_path` / `persist_checkpoint` / `load_checkpoint`）迁入 `viewport_tools/checkpoint.rs`（79 行）、`state_summary` 格式化迁入 `viewport_tools/state.rs`（100 行），`viewport_tools.rs` 降至 529 行并保持 `ToolExecutor` 签名与行为不变；`cargo check --workspace` 通过。
 - 视口渲染线程拆分：`crates/harness-viz/src/viewport/render.rs`（686 行）将标准视图映射 `view_preset`、场景/CAD 状态同步 `sync_scene_status` / `sync_cad_status`、窗口矩形应用 `apply_window_rect` 与子窗口置顶 `raise_child_window` 迁入子模块 `crates/harness-viz/src/viewport/render/sync.rs`（87 行），`render.rs` 降至 614 行并保持事件循环、渲染线程启动、崩溃隔离与事件处理逻辑不变；`cargo check -p harness-viz`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 - 桌面文档存储拆分：`apps/desktop/src/document.rs`（678 行）将 `SavedTab` / `SavedWorkspace` / `WorkspaceStorage` / `TabSlot` / `Workspace` 及其方法、工作区解析/保存/检查点恢复函数迁入子模块 `apps/desktop/src/document/store.rs`（282 行），`document.rs` 降至 412 行并保持 `DocumentState` 公开命令签名、撤销重做与持久化逻辑不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
+- 参数化重放壳体辅助拆分：`crates/harness-cad/src/document/replay.rs`（649 行）将壳体开口面法向 `face_outward_normal`、原始体壳体内腔 `primitive_shell_inner`、包围盒 `shape_bounds3` 与开口切割体 `opening_cutter` 迁入子模块 `crates/harness-cad/src/document/replay/shell.rs`（137 行），`replay.rs` 降至 521 行并保持特征重放顺序、校验与错误文案不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 
