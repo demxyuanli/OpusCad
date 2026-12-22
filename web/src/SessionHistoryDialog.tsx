@@ -76,10 +76,7 @@ export default function SessionHistoryDialog({
       if (archived.length === 0) {
         cancelConfirm();
       }
-    } else if (
-      !history ||
-      (history.active_prompt_count === 0 && history.active_timeline_len === 0)
-    ) {
+    } else if (!history || history.active_prompt_count === 0) {
       cancelConfirm();
     }
   }, [archived, cancelConfirm, history, pendingConfirm]);
@@ -112,8 +109,7 @@ export default function SessionHistoryDialog({
     });
   };
 
-  const activeHasContent =
-    (history?.active_prompt_count ?? 0) > 0 || (history?.active_timeline_len ?? 0) > 0;
+  const activeHasContent = (history?.active_prompt_count ?? 0) > 0;
 
   const requestDeleteActive = () => {
     if (busy || sending || !activeHasContent) {
