@@ -86,6 +86,7 @@ graph TD
 ```
 3DExplorer/
 ├── Cargo.toml                      workspace: harness-ai / harness-agent / harness-cad / harness-eval / harness-viz / apps/desktop
+├── .gitignore / .gitattributes     Git ignore rules and LFS tracking for data/occ models
 ├── docs/
 │   ├── requirements.md             需求文档（本文档关联）
 │   └── design.md                   设计文档
@@ -100,7 +101,7 @@ graph TD
 │   ├── harness-cad/                B-Rep 几何内核桥接
 │   │   └── src/{lib,spec,model,verify,feature,document,io}.rs
 │   ├── harness-eval/               无头评测与回归基准
-│   │   └── src/{lib,main,executor,provider,scenarios,verification,report}.rs
+│   │   └── src/{lib,main,executor,provider,scenarios,verification,report}.rs (+ verification/{helpers,envelopes,features,viewport}.rs)
 │   └── harness-viz/                渲染引擎桥接
 │       └── src/{lib,viewport,platform,scenes,cad,display}.rs
 ├── apps/desktop/                   Tauri v2 桌面宿主
@@ -564,7 +565,7 @@ CadDocument {
   - `ScenarioProvider::{Local, Recovery(RecoveryPlan)}` 创建 `LocalProvider` 或 `RecoveryProvider`。
   - `RecoveryProvider` 只读当前最后一条 User 之后的 `Tool` 消息数量：0 条时发出 `plan.first`；恰有 1 条且以 `error:` 开头时发出 `plan.retry`；否则输出 `Done.` 结束。通过 `StreamDelta::Text` + `StreamDelta::ToolCall` 正常走 Agent 流式聚合路径。
 - **`scenarios.rs` / `verification.rs`**：
-  - `Scenario { id, title, prompts, provider, approval, faults, preload, recovery, verify }`；`execute_scenario` 创建执行器、应用审批策略与故障，按提示顺序调用 `run_turn`，统计时间线中 `kind == "tool"` 的已完成调用/失败/拒绝数，并调用场景验证函数。为保持单文件规模，验证断言拆分至 `verification.rs`（`scenarios.rs` 532 行，`session_archive.rs` 464 行，`verification.rs` 767 行）。
+  - `Scenario { id, title, prompts, provider, approval, faults, preload, recovery, verify }`；`execute_scenario` 创建执行器、应用审批策略与故障，按提示顺序调用 `run_turn`，统计时间线中 `kind == "tool"` 的已完成调用/失败/拒绝数，并调用场景验证函数。为保持单文件规模（< 800 行），验证断言拆分为 `verification.rs` 与子模块 `verification/{helpers,envelopes,features,viewport}.rs`（`scenarios.rs` 532 行，`session_archive.rs` 464 行，`verification.rs` 319 行，`envelopes.rs` 175 行，`features.rs` 201 行，`viewport.rs` 97 行）。
   - 验证辅助：`expect_verified`（验证失败数为 0 且最终形状 verification PASS）、`expect_volume`（带容差）、`expect_features`、`expect_max_calls`、`expect_tool_failure`、`expect_denied`、`expect_tool_output_contains`，以及圆角、变换、撤销/重做、v1 工程迁移、导入工程重放与圆角故障恢复的专用验证函数。
   - 内置 53 个场景 = 18 个基础场景（下述 1–18）+ 32 个 R3/R4 扩展场景（`scenarios_ext.rs`：倒角/抽壳/楔形/阵列/镜像/扫掠的正向、编辑重放与参数恢复；按 FeatureId/名称编辑；测量/拓扑/剖切查询及恢复；标准视图与截图及恢复；插件工具与参数恢复）+ 3 个会话归档与检查点恢复回滚场景（`session_archive.rs`：`session_archive_roundtrip`、`session_checkpoint_restore_rollback`、`session_archive_legacy_guards`）：
     1. `primitive_box`：4×3×2 长方体，调用 ≤ 1。
