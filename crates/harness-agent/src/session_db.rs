@@ -13,7 +13,10 @@ mod backup;
 mod index;
 mod migrate;
 
-pub use backup::{backup_database, BackupSummary};
+pub use backup::{
+    backup_database, delete_backup, list_backups, preview_backup_active_workspace, restore_backup,
+    rollback_to_safety, BackupInfo, BackupSummary, RestoreOutcome,
+};
 pub use index::{list_session_checkpoints, search_sessions, CheckpointRecord, SessionSearchHit};
 
 pub const DB_FILE_NAME: &str = "sessions.db";

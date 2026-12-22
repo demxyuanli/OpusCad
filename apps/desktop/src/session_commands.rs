@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use harness_agent::session_db::SessionSearchHit;
+use harness_agent::session_db::{BackupInfo, SessionSearchHit};
 use harness_agent::session_store::{self, SessionHistory};
 use harness_agent::HarnessSnapshot;
 use harness_cad::{CadBuild, CadDocument};
@@ -11,7 +11,158 @@ use tauri::{AppHandle, State};
 
 use crate::agent_host::{ensure_idle, persist_session, publish, session_dir, AgentState};
 use crate::document::SharedDocumentState;
+use crate::sandbox::sandbox_root;
 use crate::ViewportState;
+
+#[derive(Clone, Serialize)]
+pub struct SessionBackupRestore {
+    pub snapshot: HarnessSnapshot,
+    pub backup_file: String,
+    pub safety_file: Option<String>,
+    pub sessions: usize,
+    pub archived: usize,
+    pub checkpoints: usize,
+}
+
+fn exports_dir(app: &AppHandle) -> std::path::PathBuf {
+    sandbox_root(app).join("exports")
+}
+
+#[tauri::command]
+pub fn list_session_backups(app: AppHandle) -> Result<Vec<BackupInfo>, String> {
+    harness_agent::session_db::list_backups(&exports_dir(&app))
+}
+
+#[tauri::command]
+pub fn delete_session_backup(
+    app: AppHandle,
+    agent: State<'_, AgentState>,
+    file: String,
+) -> Result<Vec<BackupInfo>, String> {
+    ensure_idle(&agent, "delete a session backup")?;
+    let exports = exports_dir(&app);
+    harness_agent::session_db::delete_backup(&exports, &file)?;
+    harness_agent::session_db::list_backups(&exports)
+}
+
+#[tauri::command]
+pub fn restore_session_backup(
+    app: AppHandle,
+    agent: State<'_, AgentState>,
+    documents: State<'_, SharedDocumentState>,
+    viewport: State<'_, ViewportState>,
+    file: String,
+) -> Result<SessionBackupRestore, String> {
+    ensure_idle(&agent, "restore a session backup")?;
+    let dir = session_dir(&app);
+    let exports = exports_dir(&app);
+
+    // Validate the backup payload and restored model before replacing live data.
+    let preview_workspace =
+        harness_agent::session_db::preview_backup_active_workspace(&exports, &file)?;
+    let prepared = match preview_workspace.as_deref() {
+        Some(workspace) => Some(documents.prepare_workspace_json(workspace)?),
+        None => None,
+    };
+    let active_build = match prepared.as_ref().and_then(|(_, active)| active.as_ref()) {
+        Some(document) => {
+            let build = document.to_build()?;
+            if !build.verification.passed {
+                return Err(format!(
+                    "geometry verification failed: {}",
+                    build.verification.summary()
+                ));
+            }
+            Some(build)
+        }
+        None => None,
+    };
+    let previous_workspace_json = documents.snapshot_workspace_json().ok();
+    let previous_build = documents
+        .current()
+        .ok()
+        .flatten()
+        .and_then(|document| document.to_build().ok())
+        .filter(|build| build.verification.passed);
+
+    let outcome = harness_agent::session_db::restore_backup(&dir, &exports, &file)?;
+    let loaded = match harness_agent::persistence::load_session(&dir) {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            if let Some(safety) = outcome.safety_file.as_deref() {
+                let _ = harness_agent::session_db::rollback_to_safety(&dir, &exports, safety);
+            }
+            return Err(err);
+        }
+    };
+
+    let mut prepared = prepared;
+    let apply_result = (|| -> Result<(), String> {
+        match prepared.take() {
+            Some((workspace, _active)) => {
+                present_archived_build(&viewport, active_build.as_ref())?;
+                documents.commit_workspace(workspace)?;
+            }
+            None => {
+                let active = documents.reload_workspace()?;
+                present_archived_workspace(&viewport, active)?;
+            }
+        }
+        documents.clear_checkpoints()?;
+        Ok(())
+    })();
+
+    if let Err(err) = apply_result {
+        if let Some(safety) = outcome.safety_file.as_deref() {
+            if harness_agent::session_db::rollback_to_safety(&dir, &exports, safety).is_ok() {
+                match previous_workspace_json.as_deref() {
+                    Some(previous) => {
+                        if let Ok(active) = documents.restore_workspace_json(previous) {
+                            let _ = present_archived_workspace(&viewport, active);
+                        }
+                    }
+                    None => {
+                        let _ = present_archived_build(&viewport, previous_build.as_ref());
+                    }
+                }
+            }
+        }
+        return Err(err);
+    }
+
+    let (snapshot, messages) = match loaded {
+        Some((snapshot, messages)) => (snapshot, messages),
+        None => {
+            let planner = agent
+                .config
+                .lock()
+                .map_err(|_| "provider config lock poisoned".to_string())?
+                .provider_label();
+            let mut fresh = HarnessSnapshot::new();
+            fresh.set_planner(&planner);
+            (fresh, Vec::new())
+        }
+    };
+    {
+        let mut guard = agent
+            .snapshot
+            .lock()
+            .map_err(|_| "agent state lock poisoned".to_string())?;
+        *guard = snapshot.clone();
+    }
+    if let Ok(mut guard) = agent.messages.lock() {
+        *guard = messages;
+    }
+    publish(&app, &agent.snapshot, &agent.seq, &snapshot);
+    Ok(SessionBackupRestore {
+        snapshot,
+        backup_file: outcome.backup_file,
+        safety_file: outcome.safety_file,
+        sessions: outcome.sessions,
+        archived: outcome.archived,
+        checkpoints: outcome.checkpoints,
+    })
+}
 
 #[tauri::command]
 pub fn list_session_history(

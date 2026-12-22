@@ -6,12 +6,20 @@ import {
   clearArchivedSessions,
   deleteActiveSession,
   deleteArchivedSession,
+  deleteSessionBackup,
+  listSessionBackups,
   listSessionHistory,
   restoreArchivedSession,
+  restoreSessionBackup,
   searchSessionHistory,
 } from "./api";
 import type { TranslateFn } from "./i18n";
-import type { HarnessSnapshot, SessionHistory, SessionSearchHit } from "./types";
+import type {
+  HarnessSnapshot,
+  SessionBackupInfo,
+  SessionHistory,
+  SessionSearchHit,
+} from "./types";
 
 type UseSessionHistoryParams = {
   applySnapshot: (next: HarnessSnapshot) => void;
@@ -36,10 +44,17 @@ export function useSessionHistory({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SessionSearchHit[]>([]);
   const [searchBusy, setSearchBusy] = useState(false);
+  const [backups, setBackups] = useState<SessionBackupInfo[]>([]);
   const searchSeq = useRef(0);
   const searchQueryRef = useRef("");
 
   const close = useCallback(() => setHistoryOpen(false), []);
+
+  const refreshBackups = useCallback(() => {
+    listSessionBackups()
+      .then((next) => setBackups(next))
+      .catch((error) => console.error("list_session_backups failed", error));
+  }, []);
 
   const refreshSearch = useCallback(() => {
     const query = searchQueryRef.current.trim();
@@ -91,7 +106,8 @@ export function useSessionHistory({
         console.error("list_session_history failed", error);
       })
       .finally(() => setHistoryBusy(false));
-  }, [onError]);
+    refreshBackups();
+  }, [onError, refreshBackups]);
 
   const refreshAfterNewSession = useCallback(() => {
     listSessionHistory()
@@ -238,6 +254,7 @@ export function useSessionHistory({
     onNotice("");
     backupSessionDatabase()
       .then((info) => {
+        refreshBackups();
         onNotice(
           t("session.backupNotice", {
             file: info.relative_path,
@@ -252,7 +269,65 @@ export function useSessionHistory({
         console.error("backup_session_database failed", error);
       })
       .finally(() => setHistoryBusy(false));
-  }, [historyBusy, onError, onNotice, sendingRef, t]);
+  }, [historyBusy, onError, onNotice, refreshBackups, sendingRef, t]);
+
+  const restoreBackup = useCallback(
+    (file: string) => {
+      if (sendingRef.current || historyBusy) {
+        return;
+      }
+      setHistoryBusy(true);
+      onError("");
+      onNotice("");
+      restoreSessionBackup(file)
+        .then((result) => {
+          applySnapshot(result.snapshot);
+          onRestored?.();
+          onNotice(
+            t("session.restoreBackupNotice", {
+              file: result.backup_file,
+              safety: result.safety_file ?? "-",
+              sessions: result.sessions,
+              archived: result.archived,
+              checkpoints: result.checkpoints,
+            }),
+          );
+          refreshSearch();
+          listSessionHistory()
+            .then((refreshed) => setSessionHistory(refreshed))
+            .catch((error) => console.error("list_session_history failed", error));
+          refreshBackups();
+        })
+        .catch((error) => {
+          onError(String(error));
+          console.error("restore_session_backup failed", error);
+        })
+        .finally(() => setHistoryBusy(false));
+    },
+    [applySnapshot, historyBusy, onError, onNotice, onRestored, refreshBackups, refreshSearch, sendingRef, t],
+  );
+
+  const removeBackup = useCallback(
+    (file: string) => {
+      if (sendingRef.current || historyBusy) {
+        return;
+      }
+      setHistoryBusy(true);
+      onError("");
+      onNotice("");
+      deleteSessionBackup(file)
+        .then((next) => {
+          setBackups(next);
+          onNotice(t("session.backupDeletedNotice", { file }));
+        })
+        .catch((error) => {
+          onError(String(error));
+          console.error("delete_session_backup failed", error);
+        })
+        .finally(() => setHistoryBusy(false));
+    },
+    [historyBusy, onError, onNotice, sendingRef, t],
+  );
 
   return {
     historyOpen,
@@ -263,7 +338,10 @@ export function useSessionHistory({
     searchResults,
     searchBusy,
     search,
+    backups,
     backup,
+    restoreBackup,
+    removeBackup,
     load,
     refreshAfterNewSession,
     open,

@@ -37,7 +37,7 @@ const zhCN: Record<MessageKey, string> = {
   "confirm.clear": "确认清空",
   "session.title": "会话历史",
   "session.sub":
-    "会话、消息、时间线、多标签文档工作区与检查点统一保存在沙箱 sessions/sessions.db（SQLite），检查点元数据建立关联索引，标题与消息内容支持全文搜索；可随时把数据库在线备份到 exports 目录。",
+    "会话、消息、时间线、多标签文档工作区与检查点统一保存在沙箱 sessions/sessions.db（SQLite），检查点元数据建立关联索引，标题与消息内容支持全文搜索；可随时把数据库在线备份到 exports 目录，并查看、校验恢复或删除历史备份。",
   "session.close": "关闭",
   "session.active": "当前会话",
   "session.activeMeta": "{mode} 模式 / {turns} 轮 / {entries} 条时间线",
@@ -65,6 +65,19 @@ const zhCN: Record<MessageKey, string> = {
   "session.backup": "备份数据库",
   "session.backupNotice":
     "会话数据库已备份到 {file}（{sessions} 个会话，{checkpoints} 个检查点，{bytes} 字节）",
+  "session.backups": "数据库备份",
+  "session.backupsEmpty": "暂无备份。点击“备份数据库”可在 exports 目录生成一致性快照。",
+  "session.backupValid": "有效",
+  "session.backupInvalid": "无效",
+  "session.backupMeta": "{sessions} 个会话 / {archived} 个归档 / {checkpoints} 个检查点 / {bytes} 字节",
+  "session.restoreBackup": "恢复备份",
+  "session.confirmRestoreBackup":
+    "确定从“{file}”恢复会话数据库？当前数据库将被替换，恢复前会先在 exports 生成一份安全备份。",
+  "session.confirmRestoreAction": "确认恢复",
+  "session.confirmDeleteBackup": "确定删除备份“{file}”？此操作不可撤销。",
+  "session.restoreBackupNotice":
+    "已从 {file} 恢复会话数据库（安全备份：{safety}；{sessions} 个会话 / {archived} 个归档 / {checkpoints} 个检查点）。",
+  "session.backupDeletedNotice": "已删除会话备份 {file}。",
   "session.searchPlaceholder": "搜索会话标题与消息内容",
   "session.searchResults": "搜索结果",
   "session.searching": "搜索中...",

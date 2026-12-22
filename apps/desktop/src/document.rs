@@ -102,6 +102,38 @@ impl DocumentState {
         state
     }
 
+    /// Reload the workspace from the session database, returning the active document.
+    pub fn reload_workspace(&self) -> Result<Option<CadDocument>, String> {
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or_else(|| "document workspace storage is unavailable".to_string())?;
+        let mut seeded = false;
+        let workspace = match restore_workspace(storage)? {
+            Some(workspace) => workspace,
+            None => match restore_latest_checkpoint(&storage.sessions_dir, &storage.import_root) {
+                Some(workspace) => {
+                    seeded = true;
+                    workspace
+                }
+                None => Workspace::new(),
+            },
+        };
+        let active = workspace
+            .tabs
+            .get(workspace.active)
+            .and_then(|tab| tab.current.clone());
+        {
+            let mut guard = self.lock()?;
+            *guard = workspace;
+        }
+        self.clear_checkpoints()?;
+        if seeded {
+            self.persist();
+        }
+        Ok(active)
+    }
+
     /// Persist the current tabs, titles, and documents for restart recovery.
     fn persist(&self) {
         let Some(storage) = self.storage.as_ref() else {

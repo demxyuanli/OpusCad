@@ -35,7 +35,7 @@ const en = {
   "confirm.clear": "Confirm clear",
   "session.title": "Session History",
   "session.sub":
-    "Sessions, messages, timelines, multi-tab document workspaces, and checkpoints are stored in sandbox/sessions/sessions.db (SQLite), with an indexed checkpoint metadata table and full-text search over titles and messages; you can back up the database online to the exports folder at any time.",
+    "Sessions, messages, timelines, multi-tab document workspaces, and checkpoints are stored in sandbox/sessions/sessions.db (SQLite), with an indexed checkpoint metadata table and full-text search over titles and messages; you can back up the database online, restore a validated backup with an automatic safety copy, or delete old backups in the exports folder.",
   "session.close": "Close",
   "session.active": "Active session",
   "session.activeMeta": "{mode} mode / {turns} turns / {entries} timeline entries",
@@ -63,6 +63,20 @@ const en = {
   "session.backup": "Backup database",
   "session.backupNotice":
     "Session database backed up to {file} ({sessions} sessions, {checkpoints} checkpoints, {bytes} bytes)",
+  "session.backups": "Database backups",
+  "session.backupsEmpty":
+    "No backups yet. Click Backup database to write a consistent snapshot into the exports folder.",
+  "session.backupValid": "Valid",
+  "session.backupInvalid": "Invalid",
+  "session.backupMeta": "{sessions} sessions / {archived} archived / {checkpoints} checkpoints / {bytes} bytes",
+  "session.restoreBackup": "Restore backup",
+  "session.confirmRestoreBackup":
+    "Restore the session database from \"{file}\"? The current database will be replaced; a safety backup is written to exports first.",
+  "session.confirmRestoreAction": "Confirm restore",
+  "session.confirmDeleteBackup": "Delete backup \"{file}\"? This cannot be undone.",
+  "session.restoreBackupNotice":
+    "Session database restored from {file} (safety backup: {safety}; {sessions} sessions / {archived} archived / {checkpoints} checkpoints).",
+  "session.backupDeletedNotice": "Deleted session backup {file}.",
   "session.searchPlaceholder": "Search session titles and messages",
   "session.searchResults": "Search results",
   "session.searching": "Searching...",

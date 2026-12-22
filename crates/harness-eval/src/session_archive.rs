@@ -504,6 +504,159 @@ fn verify_search_index_and_backup(run: &ScenarioRun<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_backup_restore_lifecycle(run: &ScenarioRun<'_>) -> Result<(), String> {
+    let sessions_dir = run.executor.sandbox_root().join("sessions");
+    let exports_dir = run.executor.sandbox_root().join("exports");
+    let snapshot = sample_snapshot();
+    let messages = sample_messages();
+    let workspace = r#"{"format":"3dexplorer-document-workspace","version":1,"marker":"original"}"#;
+    let mutated_workspace =
+        r#"{"format":"3dexplorer-document-workspace","version":1,"marker":"mutated"}"#;
+    let cp1 = r#"{"checkpoint":"CP-01","version":1}"#;
+
+    session_db::save_active_session(&sessions_dir, &snapshot, &messages)?;
+    session_db::save_active_workspace(&sessions_dir, workspace)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01", cp1)?;
+
+    let backup_path = exports_dir.join("session-backup-test.db");
+    let backup = session_db::backup_database(&sessions_dir, &backup_path)?;
+    if backup.sessions != 1 || backup.archived != 0 || backup.checkpoints != 1 || backup.bytes == 0 {
+        return Err(format!("unexpected backup summary: {backup:?}"));
+    }
+
+    let listed = session_db::list_backups(&exports_dir)?;
+    if listed.len() != 1
+        || listed[0].file != "session-backup-test.db"
+        || listed[0].relative_path != "exports/session-backup-test.db"
+        || !listed[0].valid
+        || listed[0].schema_version != 2
+        || listed[0].sessions != 1
+        || listed[0].archived != 0
+        || listed[0].checkpoints != 1
+    {
+        return Err(format!("unexpected backup listing: {listed:?}"));
+    }
+
+    let mut mutated_snapshot = sample_snapshot();
+    mutated_snapshot.title = "Mutated Later".to_string();
+    archive_session(&sessions_dir, &mutated_snapshot, &messages, None)?;
+    harness_agent::persistence::delete_session(&sessions_dir)?;
+    session_db::save_active_workspace(&sessions_dir, mutated_workspace)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-99", r#"{"cp":99}"#)?;
+    write_text(
+        &exports_dir.join("session-backup-bad.db"),
+        "this is not a sqlite session backup",
+    )?;
+
+    let listed = session_db::list_backups(&exports_dir)?;
+    let invalid = listed
+        .iter()
+        .find(|item| item.file == "session-backup-bad.db")
+        .ok_or_else(|| "invalid backup was not listed".to_string())?;
+    if invalid.valid || invalid.error.is_none() {
+        return Err(format!("invalid backup was not flagged: {invalid:?}"));
+    }
+
+    let preview = session_db::preview_backup_active_workspace(&exports_dir, "session-backup-test.db")?
+        .ok_or_else(|| "backup preview did not return the active workspace".to_string())?;
+    if preview != workspace {
+        return Err(format!("unexpected previewed workspace: {preview}"));
+    }
+    if session_db::preview_backup_active_workspace(&exports_dir, "session-backup-bad.db").is_ok() {
+        return Err("preview accepted a corrupt backup".to_string());
+    }
+
+    for bad in ["../evil.db", "a/b.db", "other.db", ""] {
+        match session_db::restore_backup(&sessions_dir, &exports_dir, bad) {
+            Err(err) if err.contains("invalid backup file name") || err.contains("must start") => {}
+            Err(err) => return Err(format!("unexpected invalid backup name error: {err}")),
+            Ok(_) => return Err(format!("restore accepted invalid backup name '{bad}'")),
+        }
+    }
+    match session_db::restore_backup(&sessions_dir, &exports_dir, "session-backup-missing.db") {
+        Err(err) if err.contains("was not found") => {}
+        Err(err) => return Err(format!("unexpected missing backup error: {err}")),
+        Ok(_) => return Err("restore accepted a missing backup".to_string()),
+    }
+    let before_invalid = session_db::list_backups(&exports_dir)?.len();
+    if session_db::restore_backup(&sessions_dir, &exports_dir, "session-backup-bad.db").is_ok() {
+        return Err("restore accepted a corrupt backup".to_string());
+    }
+    if session_db::list_backups(&exports_dir)?.len() != before_invalid {
+        return Err("failed restore left a safety backup behind".to_string());
+    }
+
+    let outcome = session_db::restore_backup(&sessions_dir, &exports_dir, "session-backup-test.db")?;
+    if outcome.backup_file != "session-backup-test.db"
+        || outcome.schema_version != 2
+        || outcome.sessions != 1
+        || outcome.archived != 0
+        || outcome.checkpoints != 1
+    {
+        return Err(format!("unexpected restore outcome: {outcome:?}"));
+    }
+    let safety = outcome
+        .safety_file
+        .clone()
+        .ok_or_else(|| "restore did not create a pre-restore safety backup".to_string())?;
+    if !safety.starts_with("session-pre-restore-") || !exports_dir.join(&safety).is_file() {
+        return Err(format!("invalid safety backup '{safety}'"));
+    }
+    if session_db::load_active_workspace(&sessions_dir)?.as_deref() != Some(workspace) {
+        return Err("restore did not bring back the original workspace".to_string());
+    }
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01")?.as_deref() != Some(cp1)
+        || session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-99")?.is_some()
+    {
+        return Err("restore did not bring back the original checkpoints".to_string());
+    }
+    let loaded = harness_agent::persistence::load_session(&sessions_dir)?
+        .ok_or_else(|| "restored active session was not present".to_string())?;
+    if loaded.0.title != snapshot.title || loaded.1.len() != messages.len() {
+        return Err("restore did not bring back the active session".to_string());
+    }
+    if !list_history(&sessions_dir, &snapshot)?.archived.is_empty() {
+        return Err("restore kept mutated archived sessions".to_string());
+    }
+    let hits = session_db::search_sessions(&sessions_dir, "verified the model")?;
+    if hits.len() != 1 || hits[0].id != snapshot.session_id || hits[0].archived {
+        return Err(format!("search index did not survive restore: {hits:?}"));
+    }
+
+    session_db::rollback_to_safety(&sessions_dir, &exports_dir, &safety)?;
+    if session_db::load_active_workspace(&sessions_dir)?.as_deref() != Some(mutated_workspace) {
+        return Err("rollback did not restore the mutated workspace".to_string());
+    }
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-99")?.is_none() {
+        return Err("rollback did not restore the mutated checkpoints".to_string());
+    }
+    if harness_agent::persistence::load_session(&sessions_dir)?.is_some() {
+        return Err("rollback unexpectedly restored the active session".to_string());
+    }
+    let history = list_history(&sessions_dir, &snapshot)?;
+    if history.archived.len() != 1 {
+        return Err(format!(
+            "rollback did not restore the archived session: {:?}",
+            history.archived
+        ));
+    }
+
+    session_db::delete_backup(&exports_dir, "session-backup-test.db")?;
+    if exports_dir.join("session-backup-test.db").exists() {
+        return Err("deleted backup file still exists".to_string());
+    }
+    match session_db::delete_backup(&exports_dir, "session-backup-test.db") {
+        Err(err) if err.contains("was not found") => {}
+        Err(err) => return Err(format!("unexpected missing delete error: {err}")),
+        Ok(_) => return Err("delete accepted a missing backup".to_string()),
+    }
+    if session_db::delete_backup(&exports_dir, "../evil.db").is_ok() {
+        return Err("delete accepted a path traversal name".to_string());
+    }
+    session_db::delete_backup(&exports_dir, "session-backup-bad.db")?;
+    Ok(())
+}
+
 fn archive_provider() -> ScenarioProvider {
     ScenarioProvider::Scripted(vec![vec![RecoveryStep::new(
         "geometry_build_box",
@@ -557,6 +710,17 @@ pub(crate) fn session_archive_scenarios() -> Vec<Scenario> {
             preload: None,
             recovery: false,
             verify: verify_search_index_and_backup,
+        },
+        Scenario {
+            id: "session_backup_restore_lifecycle",
+            title: "List, validate, restore, roll back, and delete SQLite session backups",
+            prompts: vec!["Build a box"],
+            provider: archive_provider(),
+            approval: ApprovalPolicy::ApproveAll,
+            faults: Vec::new(),
+            preload: None,
+            recovery: false,
+            verify: verify_backup_restore_lifecycle,
         },
     ]
 }

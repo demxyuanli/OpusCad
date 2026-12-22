@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import InlineConfirmBar from "./InlineConfirmBar";
 import { useI18n } from "./i18n";
-import type { SessionHistory, SessionSearchHit } from "./types";
+import type { SessionBackupInfo, SessionHistory, SessionSearchHit } from "./types";
 import { useInlineConfirm } from "./useInlineConfirm";
 
 type SessionHistoryDialogProps = {
@@ -11,11 +11,14 @@ type SessionHistoryDialogProps = {
   searchQuery: string;
   searchResults: SessionSearchHit[];
   searchBusy: boolean;
+  backups: SessionBackupInfo[];
   sending: boolean;
   onClose: () => void;
   onRefresh: () => void;
   onSearch: (query: string) => void;
   onBackup: () => void;
+  onRestoreBackup: (file: string) => void;
+  onDeleteBackup: (file: string) => void;
   onArchive: () => void;
   onRestore: (id: string) => void;
   onDelete: (id: string) => void;
@@ -26,7 +29,9 @@ type SessionHistoryDialogProps = {
 type PendingConfirm =
   | { kind: "delete"; id: string; message: string }
   | { kind: "deleteActive"; message: string }
-  | { kind: "clear"; message: string };
+  | { kind: "clear"; message: string }
+  | { kind: "restoreBackup"; file: string; message: string }
+  | { kind: "deleteBackup"; file: string; message: string };
 
 function formatTime(ms: number, locale: string): string {
   if (!Number.isFinite(ms) || ms <= 0) {
@@ -48,11 +53,14 @@ export default function SessionHistoryDialog({
   searchQuery,
   searchResults,
   searchBusy,
+  backups,
   sending,
   onClose,
   onRefresh,
   onSearch,
   onBackup,
+  onRestoreBackup,
+  onDeleteBackup,
   onArchive,
   onRestore,
   onDelete,
@@ -61,6 +69,7 @@ export default function SessionHistoryDialog({
 }: SessionHistoryDialogProps) {
   const { t, locale } = useI18n();
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState<string | null>(null);
   const [query, setQuery] = useState(searchQuery);
   const {
     pending: pendingConfirm,
@@ -81,6 +90,7 @@ export default function SessionHistoryDialog({
   useEffect(() => {
     if (!busy) {
       setRestoringId(null);
+      setRestoringBackup(null);
     }
   }, [busy]);
 
@@ -92,6 +102,10 @@ export default function SessionHistoryDialog({
       if (!archived.some((item) => item.id === pendingConfirm.id)) {
         cancelConfirm();
       }
+    } else if (pendingConfirm.kind === "restoreBackup" || pendingConfirm.kind === "deleteBackup") {
+      if (!backups.some((item) => item.file === pendingConfirm.file)) {
+        cancelConfirm();
+      }
     } else if (pendingConfirm.kind === "clear") {
       if (archived.length === 0) {
         cancelConfirm();
@@ -99,7 +113,7 @@ export default function SessionHistoryDialog({
     } else if (!history || history.active_prompt_count === 0) {
       cancelConfirm();
     }
-  }, [archived, cancelConfirm, history, pendingConfirm]);
+  }, [archived, backups, cancelConfirm, history, pendingConfirm]);
 
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -151,6 +165,28 @@ export default function SessionHistoryDialog({
     });
   };
 
+  const requestRestoreBackup = (file: string) => {
+    if (busy || sending) {
+      return;
+    }
+    requestConfirm({
+      kind: "restoreBackup",
+      file,
+      message: t("session.confirmRestoreBackup", { file }),
+    });
+  };
+
+  const requestDeleteBackup = (file: string) => {
+    if (busy || sending) {
+      return;
+    }
+    requestConfirm({
+      kind: "deleteBackup",
+      file,
+      message: t("session.confirmDeleteBackup", { file }),
+    });
+  };
+
   const confirmPending = () => {
     const pending = pendingConfirm;
     cancelConfirm();
@@ -161,8 +197,13 @@ export default function SessionHistoryDialog({
       onDelete(pending.id);
     } else if (pending.kind === "deleteActive") {
       onDeleteActive();
-    } else {
+    } else if (pending.kind === "clear") {
       onClear();
+    } else if (pending.kind === "restoreBackup") {
+      setRestoringBackup(pending.file);
+      onRestoreBackup(pending.file);
+    } else {
+      onDeleteBackup(pending.file);
     }
   };
 
@@ -367,13 +408,79 @@ export default function SessionHistoryDialog({
           )}
         </div>
 
+        <div className="session-list-head">
+          <span>{t("session.backups")}</span>
+          <span className="session-count">{backups.length}</span>
+        </div>
+
+        <div className="session-list session-backup-list">
+          {backups.length === 0 ? (
+            <div className="session-empty">{t("session.backupsEmpty")}</div>
+          ) : (
+            backups.map((item) => (
+              <div className="session-row session-backup-row" key={item.file}>
+                <div className="session-row-main">
+                  <div className="session-row-title" title={item.path}>
+                    {item.file}
+                    <span
+                      className={
+                        item.valid
+                          ? "session-badge session-badge-active"
+                          : "session-badge session-badge-error"
+                      }
+                    >
+                      {item.valid ? t("session.backupValid") : t("session.backupInvalid")}
+                    </span>
+                  </div>
+                  <div className="session-meta">
+                    {item.valid
+                      ? t("session.backupMeta", {
+                          sessions: item.sessions,
+                          archived: item.archived,
+                          checkpoints: item.checkpoints,
+                          bytes: item.bytes,
+                        })
+                      : item.error ?? t("session.backupInvalid")}
+                    {" / "}
+                    {t("session.updated", { time: formatTime(item.modified_ms, locale) })}
+                  </div>
+                </div>
+                <div className="session-actions">
+                  <button
+                    type="button"
+                    className="preset-chip session-restore-backup-button"
+                    onClick={() => requestRestoreBackup(item.file)}
+                    disabled={busy || sending || !item.valid}
+                  >
+                    {restoringBackup === item.file
+                      ? t("session.restoring")
+                      : t("session.restoreBackup")}
+                  </button>
+                  <button
+                    type="button"
+                    className="preset-chip session-danger session-delete-backup-button"
+                    onClick={() => requestDeleteBackup(item.file)}
+                    disabled={busy || sending}
+                  >
+                    {t("session.delete")}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
         {pendingConfirm ? (
           <InlineConfirmBar
             title={t("confirm.title")}
             message={pendingConfirm.message}
             cancelLabel={t("confirm.cancel")}
             confirmLabel={
-              pendingConfirm.kind === "clear" ? t("confirm.clear") : t("confirm.delete")
+              pendingConfirm.kind === "clear"
+                ? t("confirm.clear")
+                : pendingConfirm.kind === "restoreBackup"
+                  ? t("session.confirmRestoreAction")
+                  : t("confirm.delete")
             }
             disabled={busy || sending}
             onCancel={cancelConfirm}

@@ -6,6 +6,7 @@ import SessionHistoryDialog from "./SessionHistoryDialog";
 import type {
   HarnessSnapshot,
   PublicProviderConfig,
+  SessionBackupInfo,
   SessionHistory,
   SessionSearchHit,
 } from "./types";
@@ -30,7 +31,10 @@ type AppDialogsProps = {
   historySearchResults: SessionSearchHit[];
   historySearchBusy: boolean;
   onSearchHistory: (query: string) => void;
+  backups: SessionBackupInfo[];
   onBackupHistory: () => void;
+  onRestoreBackup: (file: string) => void;
+  onDeleteBackup: (file: string) => void;
   sending: boolean;
   onCloseHistory: () => void;
   onLoadHistory: () => void;
@@ -61,7 +65,10 @@ export default function AppDialogs({
   historySearchResults,
   historySearchBusy,
   onSearchHistory,
+  backups,
   onBackupHistory,
+  onRestoreBackup,
+  onDeleteBackup,
   sending,
   onCloseHistory,
   onLoadHistory,
@@ -97,7 +104,10 @@ export default function AppDialogs({
           searchResults={historySearchResults}
           searchBusy={historySearchBusy}
           onSearch={onSearchHistory}
+          backups={backups}
           onBackup={onBackupHistory}
+          onRestoreBackup={onRestoreBackup}
+          onDeleteBackup={onDeleteBackup}
           sending={sending}
           onClose={onCloseHistory}
           onRefresh={onLoadHistory}

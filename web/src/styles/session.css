@@ -9,7 +9,8 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 @supports (corner-shape: superellipse(1.5)) {
@@ -108,6 +109,24 @@
   border-color: rgba(var(--accent-rgb), 0.35);
   background: var(--accent-soft);
   color: var(--accent-ink-soft);
+}
+
+.session-badge-error {
+  border-color: rgba(var(--red-rgb), 0.35);
+  background: var(--red-soft);
+  color: var(--danger-ink);
+}
+
+.session-backup-list {
+  max-height: 210px;
+}
+
+.session-backup-row .session-row-main {
+  flex: 1;
+}
+
+.session-backup-row .session-meta {
+  word-break: break-word;
 }
 
 .session-snippet {

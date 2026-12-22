@@ -15,6 +15,8 @@ import type {
   RectInput,
   SandboxListing,
   SessionBackup,
+  SessionBackupInfo,
+  SessionBackupRestore,
   SessionHistory,
   SessionSearchHit,
   ViewportStatus,
@@ -155,6 +157,18 @@ export function searchSessionHistory(query: string): Promise<SessionSearchHit[]>
 
 export function backupSessionDatabase(): Promise<SessionBackup> {
   return invoke<SessionBackup>("backup_session_database");
+}
+
+export function listSessionBackups(): Promise<SessionBackupInfo[]> {
+  return invoke<SessionBackupInfo[]>("list_session_backups");
+}
+
+export function restoreSessionBackup(file: string): Promise<SessionBackupRestore> {
+  return invoke<SessionBackupRestore>("restore_session_backup", { file });
+}
+
+export function deleteSessionBackup(file: string): Promise<SessionBackupInfo[]> {
+  return invoke<SessionBackupInfo[]>("delete_session_backup", { file });
 }
 
 export function archiveCurrentSession(): Promise<SessionHistory> {

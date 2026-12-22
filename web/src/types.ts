@@ -350,6 +350,29 @@ export type SessionBackup = {
   listing: SandboxListing;
 };
 
+export type SessionBackupInfo = {
+  file: string;
+  relative_path: string;
+  path: string;
+  bytes: number;
+  modified_ms: number;
+  schema_version: number;
+  sessions: number;
+  archived: number;
+  checkpoints: number;
+  valid: boolean;
+  error: string | null;
+};
+
+export type SessionBackupRestore = {
+  snapshot: HarnessSnapshot;
+  backup_file: string;
+  safety_file: string | null;
+  sessions: number;
+  archived: number;
+  checkpoints: number;
+};
+
 export type SessionHistory = {
   active_title: string;
   active_mode: string;
