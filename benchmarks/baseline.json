@@ -1,16 +1,16 @@
 {
   "format": "3dexplorer-eval-report",
   "version": 1,
-  "total": 55,
-  "passed": 55,
+  "total": 58,
+  "passed": 58,
   "failed": 0,
-  "verification_pass_rate": 0.927,
-  "recovery_total": 16,
-  "recovery_passed": 16,
+  "verification_pass_rate": 0.879,
+  "recovery_total": 17,
+  "recovery_passed": 17,
   "recovery_rate": 1.0,
-  "total_tool_calls": 133,
-  "avg_tool_calls": 2.418,
-  "total_tool_failures": 19,
+  "total_tool_calls": 138,
+  "avg_tool_calls": 2.379,
+  "total_tool_failures": 21,
   "scenarios": [
     {
       "id": "primitive_box",
@@ -780,6 +780,48 @@
       "feature_count": 1,
       "final_shape": "Box 4.00 x 3.00 x 2.00",
       "final_volume": 24.0,
+      "error": null
+    },
+    {
+      "id": "mcp_stdio_tools",
+      "title": "Handshake with an external MCP stdio server, list tools, call them, and shut down",
+      "passed": true,
+      "verification_passed": false,
+      "recovery": false,
+      "recovered": false,
+      "tool_calls": 2,
+      "tool_failures": 0,
+      "feature_count": 0,
+      "final_shape": "",
+      "final_volume": 0.0,
+      "error": null
+    },
+    {
+      "id": "mcp_stdio_denied",
+      "title": "Deny a confirm-risk MCP tool call without executing it on the server",
+      "passed": true,
+      "verification_passed": false,
+      "recovery": false,
+      "recovered": false,
+      "tool_calls": 1,
+      "tool_failures": 1,
+      "feature_count": 0,
+      "final_shape": "",
+      "final_volume": 0.0,
+      "error": null
+    },
+    {
+      "id": "recovery_mcp_args",
+      "title": "Recover from invalid MCP tool arguments with a corrected retry",
+      "passed": true,
+      "verification_passed": false,
+      "recovery": true,
+      "recovered": true,
+      "tool_calls": 2,
+      "tool_failures": 1,
+      "feature_count": 0,
+      "final_shape": "",
+      "final_volume": 0.0,
       "error": null
     }
   ]

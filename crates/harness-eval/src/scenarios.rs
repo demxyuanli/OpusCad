@@ -8,6 +8,7 @@ use serde_json::json;
 use crate::executor::{ApprovalPolicy, FaultSpec, FaultTarget, HeadlessExecutor};
 use crate::provider::{RecoveryPlan, RecoveryStep, ScenarioProvider};
 use crate::report::{round3, BenchmarkReport, ScenarioResult};
+use crate::mcp_scenarios::mcp_scenarios;
 use crate::scenarios_ext::extended_scenarios;
 use crate::session_archive::session_archive_scenarios;
 use crate::verification::{
@@ -528,5 +529,6 @@ pub fn all_scenarios() -> Vec<Scenario> {
     ];
     scenarios.extend(extended_scenarios());
     scenarios.extend(session_archive_scenarios());
+    scenarios.extend(mcp_scenarios());
     scenarios
 }

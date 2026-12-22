@@ -6,6 +6,13 @@ use std::path::PathBuf;
 use harness_eval::{compare_reports, run_benchmark, BenchmarkReport};
 
 fn main() {
+    if env::args().skip(1).any(|arg| arg == "--mcp-echo-server") {
+        if let Err(err) = harness_plugin::serve_stdio_echo() {
+            eprintln!("harness-eval: mcp echo server failed: {err}");
+            std::process::exit(2);
+        }
+        return;
+    }
     match run() {
         Ok(true) => {}
         Ok(false) => std::process::exit(1),

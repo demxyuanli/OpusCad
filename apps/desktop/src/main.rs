@@ -21,6 +21,12 @@ pub(crate) struct ViewportState {
 }
 
 fn main() {
+    if std::env::args().skip(1).any(|arg| arg == "--mcp-echo-server") {
+        if let Err(err) = harness_plugin::serve_stdio_echo() {
+            eprintln!("mcp echo server failed: {err}");
+        }
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             let parent_hwnd = platform::viewport_parent_handle(app.handle())?;

@@ -7,6 +7,7 @@ mod features;
 mod helpers;
 mod viewport;
 
+pub(crate) use envelopes::*;
 pub(crate) use features::*;
 pub(crate) use helpers::*;
 pub(crate) use viewport::*;

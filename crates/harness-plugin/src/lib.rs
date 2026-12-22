@@ -3,9 +3,18 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+mod mcp;
+
+pub use mcp::{
+    serve_stdio_echo, McpServerConfig, DEFAULT_MCP_TIMEOUT_MS, MCP_PROTOCOL_VERSION,
+    MCP_SERVER_FORMAT,
+};
+pub(crate) use mcp::McpClient;
 
 pub const PLUGIN_FORMAT: &str = "3dexplorer-tool-plugin";
 pub const PLUGIN_VERSION: u32 = 1;
@@ -64,11 +73,14 @@ pub struct PluginToolInfo {
     pub risk: String,
     pub handler: String,
     pub plugin: String,
+    pub server: Option<String>,
+    pub remote_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct PluginRegistry {
     tools: BTreeMap<String, PluginToolInfo>,
+    mcp_clients: BTreeMap<String, Arc<Mutex<McpClient>>>,
 }
 
 impl PluginRegistry {
@@ -126,6 +138,8 @@ impl PluginRegistry {
                     risk,
                     handler,
                     plugin: manifest.name.clone(),
+                    server: None,
+                    remote_name: None,
                 },
             );
         }
@@ -135,7 +149,15 @@ impl PluginRegistry {
     pub fn load_file(&mut self, path: &Path) -> Result<usize, String> {
         let text = fs::read_to_string(path)
             .map_err(|err| format!("failed to read plugin manifest '{}': {err}", path.display()))?;
-        let manifest: PluginManifest = serde_json::from_str(&text)
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|err| format!("invalid plugin manifest '{}': {err}", path.display()))?;
+        if value.get("format").and_then(Value::as_str) == Some(MCP_SERVER_FORMAT) {
+            let config: McpServerConfig = serde_json::from_value(value).map_err(|err| {
+                format!("invalid MCP server config '{}': {err}", path.display())
+            })?;
+            return self.register_mcp_server(&config);
+        }
+        let manifest: PluginManifest = serde_json::from_value(value)
             .map_err(|err| format!("invalid plugin manifest '{}': {err}", path.display()))?;
         let count = manifest.tools.len();
         self.register_manifest(&manifest)?;
@@ -151,11 +173,83 @@ impl PluginRegistry {
             .map_err(|err| format!("failed to read plugin directory '{}': {err}", dir.display()))?;
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
+            if path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("json") {
                 total += self.load_file(&path)?;
             }
         }
         Ok(total)
+    }
+
+    /// Launch an external MCP server over stdio, handshake, and register its tools.
+    pub fn register_mcp_server(&mut self, config: &McpServerConfig) -> Result<usize, String> {
+        config.validate()?;
+        if self.mcp_clients.contains_key(&config.name) {
+            return Err(format!(
+                "MCP server '{}' is already registered",
+                config.name
+            ));
+        }
+        let mut client = McpClient::connect(config)?;
+        let specs = client.list_tools()?;
+        let risk = config.risk.trim().to_ascii_lowercase();
+        let mut registered = Vec::new();
+        for spec in specs {
+            let canonical =
+                normalize_plugin_tool_name(&format!("mcp__{}__{}", config.name, spec.name));
+            if canonical.is_empty() {
+                return Err(format!(
+                    "MCP server '{}' has a tool with an empty name",
+                    config.name
+                ));
+            }
+            if self.tools.contains_key(&canonical)
+                || registered
+                    .iter()
+                    .any(|tool: &PluginToolInfo| tool.canonical == canonical)
+            {
+                return Err(format!(
+                    "MCP server '{}' tool '{}' conflicts with existing tool '{canonical}'",
+                    config.name, spec.name
+                ));
+            }
+            let display = display_name_for(&canonical);
+            registered.push(PluginToolInfo {
+                canonical,
+                display,
+                description: spec.description,
+                parameters: spec.parameters,
+                risk: risk.clone(),
+                handler: "mcp".to_string(),
+                plugin: format!("mcp:{}", config.name),
+                server: Some(config.name.clone()),
+                remote_name: Some(spec.name),
+            });
+        }
+        let count = registered.len();
+        self.mcp_clients
+            .insert(config.name.clone(), Arc::new(Mutex::new(client)));
+        for tool in registered {
+            self.tools.insert(tool.canonical.clone(), tool);
+        }
+        Ok(count)
+    }
+
+    pub fn mcp_server_count(&self) -> usize {
+        self.mcp_clients.len()
+    }
+
+    /// Close all external MCP server connections and return how many were closed.
+    pub fn shutdown_mcp_servers(&self) -> usize {
+        let mut closed = 0;
+        for client in self.mcp_clients.values() {
+            if let Ok(mut guard) = client.lock() {
+                if !guard.is_closed() {
+                    guard.shutdown();
+                    closed += 1;
+                }
+            }
+        }
+        closed
     }
 
     pub fn is_empty(&self) -> bool {
@@ -178,6 +272,7 @@ impl PluginRegistry {
         let tool = self
             .tools
             .get(canonical)
+            .cloned()
             .ok_or_else(|| format!("unknown plugin tool: {canonical}"))?;
         match tool.handler.as_str() {
             "echo" => {
@@ -207,6 +302,21 @@ impl PluginRegistry {
                     "plugin: {}\ntool: {}\nhandler: sum\nsum: {:.3}\nstatus: ok",
                     tool.plugin, tool.display, total
                 ))
+            }
+            "mcp" => {
+                let server = tool.server.as_deref().ok_or_else(|| {
+                    format!("MCP tool '{canonical}' has no bound server")
+                })?;
+                let remote = tool.remote_name.as_deref().ok_or_else(|| {
+                    format!("MCP tool '{canonical}' has no remote tool name")
+                })?;
+                let client = self.mcp_clients.get(server).ok_or_else(|| {
+                    format!("MCP server '{server}' is not connected")
+                })?;
+                let mut guard = client.lock().map_err(|_| {
+                    format!("MCP server '{server}' client lock is poisoned")
+                })?;
+                guard.call_tool(remote, args)
             }
             other => Err(format!(
                 "plugin tool '{canonical}' uses unsupported handler '{other}'"

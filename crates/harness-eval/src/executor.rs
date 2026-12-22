@@ -8,7 +8,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use harness_cad::{CadBuild, CadDocument, DocumentHistory};
-use harness_plugin::{PluginManifest, PluginRegistry, PluginToolSpec, PLUGIN_FORMAT, RISK_AUTO};
+use harness_plugin::{
+    McpServerConfig, PluginManifest, PluginRegistry, PluginToolSpec, PLUGIN_FORMAT, RISK_AUTO,
+};
 
 const MAX_UNDO_DEPTH: usize = 64;
 
@@ -162,6 +164,14 @@ impl HeadlessExecutor {
 
     pub fn register_plugin(&mut self, manifest: &PluginManifest) -> Result<(), String> {
         self.plugins.register_manifest(manifest)
+    }
+
+    pub fn register_mcp_server(&mut self, config: &McpServerConfig) -> Result<usize, String> {
+        self.plugins.register_mcp_server(config)
+    }
+
+    pub fn load_plugin_dir(&mut self) -> Result<usize, String> {
+        self.plugins.load_dir(&self.root.join("plugins"))
     }
 
     pub fn set_approval_policy(&mut self, policy: ApprovalPolicy) {
@@ -381,6 +391,7 @@ impl HeadlessExecutor {
 
 impl Drop for HeadlessExecutor {
     fn drop(&mut self) {
+        self.plugins.shutdown_mcp_servers();
         if self.owns_root {
             let _ = fs::remove_dir_all(&self.root);
         }

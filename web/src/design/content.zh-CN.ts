@@ -17,7 +17,7 @@ const content: DesignDocumentContent = {
   alternativesLabel: "备选",
   footerTitle: "后续演进",
   footerText:
-    "D1–D4 已确认，R1–R4 全部落地并通过 cargo check、前端构建、Release 构建与 55 场景评测基线验证。后续可按需扩展 3D 编辑手柄、草图约束求解、参数表达式与外部 MCP 传输。",
+    "D1–D4 已确认，R1–R4 全部落地并通过 cargo check、前端构建、Release 构建与 58 场景评测基线验证。后续可按需扩展 3D 编辑手柄、草图约束求解与参数表达式。",
   topLabel: "回到顶部",
   sections: [
     {
@@ -244,7 +244,7 @@ const content: DesignDocumentContent = {
             ["视图 View", "控制用户所见", "viewport.set_standard_view, viewport.capture（含显示模式与相机复位）", "自动"],
             ["文档 Document", "历史、编辑、检查点回退", "feature.edit（按索引/ID/名称）, document.history, document.undo/redo；检查点回退由宿主命令驱动", "自动"],
             ["文件 IO", "文件与工程", "file.import, file.export, project.save, project.load（工程 v3 兼容 v1/v2）", "确认"],
-            ["评测 Eval", "基准与报告", "harness-eval 55 场景、基线对比与漂移报告；插件工具由 Schema 动态注册", "自动/插件声明"],
+            ["评测 Eval", "基准与报告", "harness-eval 58 场景、基线对比与漂移报告；插件工具与外部 MCP stdio 工具由 Schema 动态注册", "自动/插件声明"],
           ],
         },
         {
@@ -340,12 +340,12 @@ const content: DesignDocumentContent = {
             ],
             ["harness-ai", "视觉消息内容块（ChatMessage::UserImage）、提供方配置档案与 DeepSeek 流式适配。"],
             ["harness-viz", "视口截图（离屏 PNG）、标准视图预设，以及选中实体回写到工作区状态。"],
-            ["harness-eval", "55 个场景（含会话归档、检查点恢复回滚、搜索索引与备份、备份列表校验/恢复/回滚/删除生命周期）、基线 JSON、漂移报告、插件与恢复路径覆盖。"],
+            ["harness-eval", "58 个场景（含会话归档、检查点恢复回滚、搜索索引与备份、备份列表校验/恢复/回滚/删除生命周期、外部 MCP stdio 工具/拒绝/错误恢复）、基线 JSON、漂移报告、插件与恢复路径覆盖。"],
             ["apps/desktop", "检查点/模式/计划确认/视图/截图命令，检查点与会话落盘；保持平台抽象层。"],
             ["web", "精密蓝图令牌、标题栏帮助弹窗、模式切换、计划确认、计划轨、验证印章、检查点芯片与回退、设计蓝图内容。"],
             [
               "新增模块",
-              "harness-plugin（Schema 驱动工具与插件注册、MCP manifest 转换）；查询能力内聚于 harness-cad::query，会话持久化位于 harness-agent::persistence。",
+              "harness-plugin（Schema 驱动工具与插件注册、MCP manifest 转换、外部 MCP stdio 客户端 initialize/tools/list/tools/call 与审批清理）；查询能力内聚于 harness-cad::query，会话持久化位于 harness-agent::persistence。",
             ],
           ],
         },
@@ -366,7 +366,7 @@ const content: DesignDocumentContent = {
         {
           kind: "figure",
           figure: "roadmap",
-          caption: "阶段顺序：R1–R4 均已实现并通过构建与 55 场景评测验证。",
+          caption: "阶段顺序：R1–R4 均已实现并通过构建与 58 场景评测验证。",
         },
         {
           kind: "steps",
@@ -393,7 +393,7 @@ const content: DesignDocumentContent = {
               index: "R4",
               tag: "已实现",
               title: "生态与信任扩展",
-              body: "会话、消息、时间线、工作区、CP-nn 检查点与归档统一持久化到 SQLite 会话数据库（sandbox/sessions/sessions.db），自动迁移旧版 JSON 文件并支持 schema v2 升级；独立检查点元数据索引与 FTS5 会话全文搜索，支持通过 VACUUM INTO 在线备份到 sandbox/exports，并在历史弹窗列出备份的有效性与计数，支持恢复前自动写入 session-pre-restore 安全备份、在线替换会话数据库并同步刷新会话/工作区/视口以及删除备份；viewport.capture 离屏截图与多模态上下文注入、Schema 驱动插件 SDK（sandbox/plugins）与 MCP manifest 转换、55 场景评测与标准化漂移报告。",
+              body: "会话、消息、时间线、工作区、CP-nn 检查点与归档统一持久化到 SQLite 会话数据库（sandbox/sessions/sessions.db），自动迁移旧版 JSON 文件并支持 schema v2 升级；独立检查点元数据索引与 FTS5 会话全文搜索，支持通过 VACUUM INTO 在线备份到 sandbox/exports，并在历史弹窗列出备份的有效性与计数，支持恢复前自动写入 session-pre-restore 安全备份、在线替换会话数据库并同步刷新会话/工作区/视口以及删除备份；viewport.capture 离屏截图与多模态上下文注入、Schema 驱动插件 SDK（sandbox/plugins）、外部 MCP stdio 客户端（confirm 审批、进程清理）与 58 场景评测及标准化漂移报告。",
             },
           ],
         },
@@ -401,7 +401,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "当前状态",
-          text: "R1–R4 已全部闭环：cargo check --workspace、前端构建与桌面 Release 构建通过；harness-eval 55/55 全部通过，baseline 匹配且漂移报告零差异。",
+          text: "R1–R4 已全部闭环：cargo check --workspace、前端构建与桌面 Release 构建通过；harness-eval 58/58 全部通过，baseline 匹配且漂移报告零差异。",
         },
       ],
     },
@@ -451,7 +451,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "实施状态",
-          text: "D1–D4 对应的 R1–R4 已全部实现并通过构建、Release 与 55 场景评测验证；后续演进不改变已验证的协作协议与验证门禁。",
+          text: "D1–D4 对应的 R1–R4 已全部实现并通过构建、Release 与 58 场景评测验证；后续演进不改变已验证的协作协议与验证门禁。",
         },
       ],
     },
@@ -528,7 +528,7 @@ const content: DesignDocumentContent = {
         },
         {
           title: "设计意图与生态",
-          caption: "草图驱动拉伸与旋转、参数表达式、工具与插件 SDK、可选 MCP 桥。",
+          caption: "草图驱动拉伸与旋转、参数表达式、工具与插件 SDK、外部 MCP stdio 桥。",
         },
       ],
     },
