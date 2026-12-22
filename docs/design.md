@@ -104,7 +104,7 @@ graph TD
 │   ├── harness-eval/               无头评测与回归基准
 │   │   └── src/{lib,main,executor,provider,scenarios,verification,report}.rs (+ verification/{helpers,envelopes,features,viewport}.rs, scenarios_ext/{plans,features,tools}.rs)
 │   └── harness-viz/                渲染引擎桥接
-│       └── src/{lib,viewport,platform,scenes,cad,display}.rs
+│       └── src/{lib,viewport,platform,scenes,cad,display}.rs (+ viewport/render/{sync,capture}.rs)
 ├── apps/desktop/                   Tauri v2 桌面宿主
 │   ├── tauri.conf.json
 │   └── src/{main,document,viewport_tools,agent_host,eval_host,sandbox,platform}.rs (+ document/store.rs, agent_host/{provider,jobs,export}.rs, viewport_tools/{checkpoint,state}.rs)
@@ -258,7 +258,7 @@ CadDocument {
 
 ### 5.1 视口宿主（`viewport.rs` / `viewport/render.rs`）
 
-- `ViewportHost` 持有 `EventLoopProxy<UserEvent>`、缩放因子、`Arc<SharedStatus>`、渲染线程 `JoinHandle` 与停止标志；事件循环与引擎生命周期代码拆分到 `viewport/render.rs`，窗口矩形应用、标准视图映射与状态同步迁入 `viewport/render/sync.rs`（87 行）。
+- `ViewportHost` 持有 `EventLoopProxy<UserEvent>`、缩放因子、`Arc<SharedStatus>`、渲染线程 `JoinHandle` 与停止标志；事件循环与引擎生命周期代码拆分到 `viewport/render.rs`，窗口矩形应用、标准视图映射与状态同步迁入 `viewport/render/sync.rs`（87 行），离屏截图 `handle_capture`（含 panic 隔离与 PNG 编码）迁入 `viewport/render/capture.rs`（56 行）。
 - `ViewportHost::new(parent_hwnd)`：非 Windows 编译路径直接返回 `embedded viewport is only supported on Windows`；Windows 上创建通道等待渲染线程回传 proxy（10 秒超时），渲染线程 `run_render_loop` 以 `with_any_thread(true)` 构建 winit 事件循环，交给 `ViewportApp`。winit 全局只允许每个进程创建一个事件循环，因此渲染线程必须长期存活：只有 `Shutdown` 事件才调用 `event_loop.exit()`，`CloseRequested` 不再终止子窗口事件循环；窗口创建失败时保留重试机会，后续 `user_event`/`redraw` 重新尝试创建窗口与引擎。
 - 崩溃隔离：`window_event`、`user_event` 与离屏 `Capture` 均以 `catch_unwind` 包裹；引擎/渲染器 panic 时记录 `SharedStatus.error`，丢弃旧 `Engine` 并在下一次事件按当前场景与 CAD 构建重建（连续两次渲染 panic 后回退到默认 `pbr_showcase` 场景，避免死循环）。因此 `viewport_capture` 等操作抛出 panic 不会再杀死渲染线程，后续 `reset_camera` / `viewport_load_example` / `geometry_*` 仍可继续执行。
 - 其他线程通过 `send(UserEvent)` 投递事件，不直接阻塞等待执行结果：
@@ -951,4 +951,5 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 - 桌面文档存储拆分：`apps/desktop/src/document.rs`（678 行）将 `SavedTab` / `SavedWorkspace` / `WorkspaceStorage` / `TabSlot` / `Workspace` 及其方法、工作区解析/保存/检查点恢复函数迁入子模块 `apps/desktop/src/document/store.rs`（282 行），`document.rs` 降至 412 行并保持 `DocumentState` 公开命令签名、撤销重做与持久化逻辑不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 - 参数化重放壳体辅助拆分：`crates/harness-cad/src/document/replay.rs`（649 行）将壳体开口面法向 `face_outward_normal`、原始体壳体内腔 `primitive_shell_inner`、包围盒 `shape_bounds3` 与开口切割体 `opening_cutter` 迁入子模块 `crates/harness-cad/src/document/replay/shell.rs`（137 行），`replay.rs` 降至 523 行并保持特征重放顺序、校验与错误文案不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 - 评测场景拆分：`crates/harness-eval/src/scenarios_ext.rs`（633 行）拆分为模块根 `scenarios_ext.rs`（13 行，组合入口）、`scenarios_ext/plans.rs`（178 行，脚本/恢复计划与预载辅助）、`scenarios_ext/features.rs`（304 行，倒角/抽壳/楔形/阵列/镜像/扫掠/命名特征场景）、`scenarios_ext/tools.rs`（197 行，查询/视口/插件场景），保持 53 个评测场景 ID、提示、验证函数与基线结果完全不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
+- 视口截图逻辑拆分：`crates/harness-viz/src/viewport/render.rs`（614 行）将 `UserEvent::Capture` 分支的离屏渲染、`catch_unwind` 隔离、错误回写与 PNG 编码迁入 `crates/harness-viz/src/viewport/render/capture.rs`（56 行，`ViewportApp::handle_capture`），`render.rs` 降至 572 行并保持事件循环、崩溃恢复与截图行为不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 

@@ -21,9 +21,7 @@ use crate::display::display_mode_name;
 use crate::platform;
 use crate::scenes::{self, SceneId};
 
-use super::{
-    encode_png_rgba, set_error, set_string, CaptureFrame, PendingRect, SharedStatus,
-};
+use super::{set_error, set_string, CaptureFrame, PendingRect, SharedStatus};
 
 pub(super) enum UserEvent {
     SetRect(PendingRect),
@@ -513,51 +511,12 @@ impl ViewportApp {
                 width,
                 height,
                 reply,
-            } => {
-                let attempted = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                    let Some(engine) = self.engine.as_mut() else {
-                        return Err("viewport engine is not ready".to_string());
-                    };
-                    engine.render();
-                    let dcs = engine.draw_calls().to_vec();
-                    let Some(renderer) = engine.renderer.as_mut() else {
-                        return Err("viewport renderer is not ready".to_string());
-                    };
-                    let (w, h, pixels) =
-                        renderer.render_to_image(&dcs, &engine.world.graph, width, height);
-                    let png = encode_png_rgba(w, h, &pixels)?;
-                    Ok(CaptureFrame {
-                        width: w,
-                        height: h,
-                        png,
-                    })
-                }));
-                let result = match attempted {
-                    Ok(result) => result,
-                    Err(payload) => {
-                        let message = format!(
-                            "viewport capture panicked: {}",
-                            panic_message(payload.as_ref())
-                        );
-                        self.engine = None;
-                        self.dirty = true;
-                        if let Some(window) = self.window.as_ref() {
-                            window.request_redraw();
-                        }
-                        Err(message)
-                    }
-                };
-                if let Err(err) = &result {
-                    if let Ok(mut slot) = self.shared.error.lock() {
-                        *slot = Some(err.clone());
-                    }
-                }
-                let _ = reply.send(result);
-            }
+            } => self.handle_capture(width, height, reply),
         }
     }
 }
 
+mod capture;
 mod sync;
 
 use sync::{apply_window_rect, sync_cad_status, sync_scene_status, view_preset};
