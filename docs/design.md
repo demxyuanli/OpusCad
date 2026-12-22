@@ -86,7 +86,7 @@ graph TD
 ```
 3DExplorer/
 ├── Cargo.toml                      workspace: harness-ai / harness-agent / harness-cad / harness-eval / harness-viz / apps/desktop
-├── .gitignore / .gitattributes     Git ignore rules and LFS tracking for data/occ models
+├── .gitignore / .gitattributes     Git ignore rules, LF normalization, and LFS tracking for data/occ models
 ├── docs/
 │   ├── requirements.md             需求文档（本文档关联）
 │   └── design.md                   设计文档
