@@ -324,6 +324,17 @@ fn verify_archive_legacy_guards(run: &ScenarioRun<'_>) -> Result<(), String> {
             legacy_history.archived
         ));
     }
+    let legacy_search = session_db::search_sessions(&legacy_dir, "Archive Bench")?;
+    if legacy_search.len() != 2
+        || !legacy_search.iter().any(|hit| !hit.archived)
+        || !legacy_search
+            .iter()
+            .any(|hit| hit.archived && hit.id == "legacy-test")
+    {
+        return Err(format!(
+            "legacy sessions were not indexed for search: {legacy_search:?}"
+        ));
+    }
     let legacy = restore_archived(&legacy_dir, "legacy-test")?;
     if legacy.workspace.is_some()
         || legacy.authoritative_checkpoints
@@ -407,6 +418,92 @@ fn verify_archive_legacy_guards(run: &ScenarioRun<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_search_index_and_backup(run: &ScenarioRun<'_>) -> Result<(), String> {
+    let sessions_dir = run.executor.sandbox_root().join("sessions");
+    let snapshot = sample_snapshot();
+    let messages = sample_messages();
+    session_db::save_active_session(&sessions_dir, &snapshot, &messages)?;
+
+    let indexed = session_db::list_session_checkpoints(&sessions_dir, &snapshot.session_id)?;
+    if indexed.len() != 2
+        || indexed[0].id != "CP-01"
+        || indexed[0].turn != 1
+        || indexed[1].id != "CP-02"
+        || indexed[1].label != "Filleted box"
+        || indexed[1].timeline_len != 4
+    {
+        return Err(format!("unexpected checkpoint index: {indexed:?}"));
+    }
+
+    let hits = session_db::search_sessions(&sessions_dir, "verified the model")?;
+    if hits.len() != 1
+        || hits[0].id != snapshot.session_id
+        || hits[0].archived
+        || !hits[0].snippet.contains("verified")
+    {
+        return Err(format!("unexpected full-text search hits: {hits:?}"));
+    }
+    let short_hits = session_db::search_sessions(&sessions_dir, "ve")?;
+    if short_hits.len() != 1 || short_hits[0].id != snapshot.session_id {
+        return Err(format!("short query fallback failed: {short_hits:?}"));
+    }
+    if !session_db::search_sessions(&sessions_dir, "   ")?.is_empty() {
+        return Err("blank search query returned results".to_string());
+    }
+
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01", r#"{"cp":1}"#)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02", r#"{"cp":2}"#)?;
+    let mut archived_snapshot = sample_snapshot();
+    archived_snapshot.title = "Chamfer Archive".to_string();
+    let archived_messages = vec![ChatMessage::user("Chamfer the top edge units")];
+    let summary = archive_session(&sessions_dir, &archived_snapshot, &archived_messages, None)?;
+
+    let archived_hits = session_db::search_sessions(&sessions_dir, "Chamfer")?;
+    if archived_hits.len() != 1 || archived_hits[0].id != summary.id || !archived_hits[0].archived {
+        return Err(format!(
+            "archived session was not searchable: {archived_hits:?}"
+        ));
+    }
+    let history = list_history(&sessions_dir, &snapshot)?;
+    if history.archived.len() != 1 || history.archived[0].checkpoint_count != 2 {
+        return Err(format!(
+            "history summary did not expose checkpoint index counts: {:?}",
+            history.archived
+        ));
+    }
+
+    let backup_path = run
+        .executor
+        .sandbox_root()
+        .join("exports")
+        .join("session-backup-test.db");
+    let backup = session_db::backup_database(&sessions_dir, &backup_path)?;
+    if !backup_path.is_file()
+        || backup.bytes == 0
+        || backup.sessions != 2
+        || backup.archived != 1
+        || backup.checkpoints != 4
+    {
+        return Err(format!("unexpected backup summary: {backup:?}"));
+    }
+    if session_db::backup_database(&sessions_dir, &backup_path).is_ok() {
+        return Err("backup overwrote an existing target".to_string());
+    }
+
+    delete_archived(&sessions_dir, &summary.id)?;
+    if !session_db::search_sessions(&sessions_dir, "Chamfer")?.is_empty() {
+        return Err("deleted archive remained in the search index".to_string());
+    }
+    if !session_db::list_session_checkpoints(&sessions_dir, &summary.id)?.is_empty() {
+        return Err("deleted archive kept checkpoint index rows".to_string());
+    }
+    harness_agent::persistence::delete_session(&sessions_dir)?;
+    if !session_db::search_sessions(&sessions_dir, "Archive Bench")?.is_empty() {
+        return Err("deleted active session remained in the search index".to_string());
+    }
+    Ok(())
+}
+
 fn archive_provider() -> ScenarioProvider {
     ScenarioProvider::Scripted(vec![vec![RecoveryStep::new(
         "geometry_build_box",
@@ -449,6 +546,17 @@ pub(crate) fn session_archive_scenarios() -> Vec<Scenario> {
             preload: None,
             recovery: false,
             verify: verify_archive_legacy_guards,
+        },
+        Scenario {
+            id: "session_search_index_backup",
+            title: "Search indexed sessions, verify checkpoint metadata, and back up the database",
+            prompts: vec!["Build a box"],
+            provider: archive_provider(),
+            approval: ApprovalPolicy::ApproveAll,
+            faults: Vec::new(),
+            preload: None,
+            recovery: false,
+            verify: verify_search_index_and_backup,
         },
     ]
 }

@@ -98,7 +98,7 @@ fn import_active_session(
                 conn,
                 &id,
                 &snapshot,
-                messages.len(),
+                &messages,
                 None,
                 false,
                 updated,
@@ -168,7 +168,7 @@ fn import_archive_dir(
                         conn,
                         &id,
                         &snapshot,
-                        messages.len(),
+                        &messages,
                         Some(updated),
                         true,
                         updated,
@@ -209,7 +209,7 @@ fn import_archive_dir(
                     conn,
                     &id,
                     &snapshot,
-                    messages.len(),
+                    &messages,
                     Some(updated),
                     false,
                     updated,
@@ -241,7 +241,10 @@ fn import_legacy(
 }
 
 pub(super) fn ensure_migrated(sessions_dir: &Path, conn: &mut Connection) -> Result<(), String> {
-    if meta_get_conn(conn, META_SCHEMA_VERSION)?.is_some() {
+    let current = meta_get_conn(conn, META_SCHEMA_VERSION)?
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    if current >= SCHEMA_VERSION {
         return Ok(());
     }
     let mut cleanup = Cleanup::default();
@@ -249,11 +252,16 @@ pub(super) fn ensure_migrated(sessions_dir: &Path, conn: &mut Connection) -> Res
         let tx = conn
             .transaction()
             .map_err(|err| format!("failed to start session migration: {err}"))?;
-        import_legacy(sessions_dir, &tx, &mut cleanup)?;
+        if current == 0 {
+            import_legacy(sessions_dir, &tx, &mut cleanup)?;
+        }
+        super::index::rebuild_indexes(&tx)?;
         meta_set_conn(&tx, META_SCHEMA_VERSION, &SCHEMA_VERSION.to_string())?;
         tx.commit()
             .map_err(|err| format!("failed to commit session migration: {err}"))?;
     }
-    cleanup.run(sessions_dir);
+    if current == 0 {
+        cleanup.run(sessions_dir);
+    }
     Ok(())
 }

@@ -3,7 +3,12 @@ import type { AppearanceSettings as AppearanceState } from "./appearance";
 import HelpDialog from "./HelpDialog";
 import ProviderSettings from "./ProviderSettings";
 import SessionHistoryDialog from "./SessionHistoryDialog";
-import type { HarnessSnapshot, PublicProviderConfig, SessionHistory } from "./types";
+import type {
+  HarnessSnapshot,
+  PublicProviderConfig,
+  SessionHistory,
+  SessionSearchHit,
+} from "./types";
 
 type AppDialogsProps = {
   providerOpen: boolean;
@@ -21,6 +26,11 @@ type AppDialogsProps = {
   historyOpen: boolean;
   sessionHistory: SessionHistory | null;
   historyBusy: boolean;
+  historySearchQuery: string;
+  historySearchResults: SessionSearchHit[];
+  historySearchBusy: boolean;
+  onSearchHistory: (query: string) => void;
+  onBackupHistory: () => void;
   sending: boolean;
   onCloseHistory: () => void;
   onLoadHistory: () => void;
@@ -47,6 +57,11 @@ export default function AppDialogs({
   historyOpen,
   sessionHistory,
   historyBusy,
+  historySearchQuery,
+  historySearchResults,
+  historySearchBusy,
+  onSearchHistory,
+  onBackupHistory,
   sending,
   onCloseHistory,
   onLoadHistory,
@@ -78,6 +93,11 @@ export default function AppDialogs({
         <SessionHistoryDialog
           history={sessionHistory}
           busy={historyBusy}
+          searchQuery={historySearchQuery}
+          searchResults={historySearchResults}
+          searchBusy={historySearchBusy}
+          onSearch={onSearchHistory}
+          onBackup={onBackupHistory}
           sending={sending}
           onClose={onCloseHistory}
           onRefresh={onLoadHistory}

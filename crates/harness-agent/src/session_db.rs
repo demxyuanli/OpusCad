@@ -9,10 +9,15 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::session::{HarnessSnapshot, TimelineEntry};
 
+mod backup;
+mod index;
 mod migrate;
 
+pub use backup::{backup_database, BackupSummary};
+pub use index::{list_session_checkpoints, search_sessions, CheckpointRecord, SessionSearchHit};
+
 pub const DB_FILE_NAME: &str = "sessions.db";
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 pub const ACTIVE_SCOPE: &str = "active";
 pub const ACTIVE_WORKSPACE_SLOT: &str = "active";
 pub const META_ACTIVE_SESSION: &str = "active_session_id";
@@ -63,6 +68,24 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     payload_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (scope, checkpoint_id)
+);
+CREATE TABLE IF NOT EXISTS checkpoint_index (
+    session_id TEXT NOT NULL,
+    checkpoint_id TEXT NOT NULL,
+    turn INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    timeline_len INTEGER NOT NULL,
+    history_len INTEGER NOT NULL,
+    PRIMARY KEY (session_id, checkpoint_id),
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_checkpoint_index_session
+    ON checkpoint_index(session_id, turn);
+CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
+    session_id UNINDEXED,
+    title,
+    content,
+    tokenize = 'trigram'
 );
 "#;
 
@@ -223,7 +246,7 @@ pub(crate) fn upsert_session_row(
     conn: &Connection,
     id: &str,
     snapshot: &HarnessSnapshot,
-    message_count: usize,
+    messages: &[ChatMessage],
     archived_at: Option<u64>,
     authoritative_checkpoints: bool,
     created_at: u64,
@@ -253,7 +276,7 @@ pub(crate) fn upsert_session_row(
             snapshot.mode.as_str(),
             snapshot.prompt_count as i64,
             snapshot.timeline.len() as i64,
-            message_count as i64,
+            messages.len() as i64,
             snapshot_json,
             archived_at.map(|value| value as i64),
             authoritative_checkpoints as i64,
@@ -262,6 +285,8 @@ pub(crate) fn upsert_session_row(
         ],
     )
     .map_err(|err| format!("failed to store session '{id}': {err}"))?;
+    index::replace_checkpoint_index(conn, id, &snapshot.checkpoints)?;
+    index::replace_search_index(conn, id, snapshot, messages)?;
     Ok(())
 }
 
@@ -355,6 +380,11 @@ pub fn save_active_session(
     if let Some(previous) = meta_get_conn(&tx, META_ACTIVE_SESSION)? {
         if previous != id {
             tx.execute(
+                "DELETE FROM sessions_fts WHERE session_id = ?1",
+                params![previous],
+            )
+            .map_err(|err| format!("failed to clear previous search index: {err}"))?;
+            tx.execute(
                 "DELETE FROM sessions WHERE id = ?1 AND archived_at IS NULL",
                 params![previous],
             )
@@ -367,7 +397,7 @@ pub fn save_active_session(
         &tx,
         &id,
         snapshot,
-        messages.len(),
+        messages,
         None,
         false,
         created_at,
@@ -425,6 +455,8 @@ pub fn delete_active_session(sessions_dir: &Path) -> Result<bool, String> {
                     params![id],
                 )
                 .map_err(|err| format!("failed to delete active session: {err}"))?;
+            tx.execute("DELETE FROM sessions_fts WHERE session_id = ?1", params![id])
+                .map_err(|err| format!("failed to clear active search index: {err}"))?;
             tx.execute(
                 "DELETE FROM meta WHERE key = ?1",
                 params![META_ACTIVE_SESSION],
@@ -433,6 +465,23 @@ pub fn delete_active_session(sessions_dir: &Path) -> Result<bool, String> {
             count > 0
         }
         None => {
+            let stale: Vec<String> = {
+                let mut stmt = tx
+                    .prepare("SELECT id FROM sessions WHERE archived_at IS NULL")
+                    .map_err(|err| format!("failed to list active sessions: {err}"))?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|err| format!("failed to read active session ids: {err}"))?;
+                let mut ids = Vec::new();
+                for row in rows {
+                    ids.push(row.map_err(|err| format!("failed to read active session id: {err}"))?);
+                }
+                ids
+            };
+            for id in &stale {
+                tx.execute("DELETE FROM sessions_fts WHERE session_id = ?1", params![id])
+                    .map_err(|err| format!("failed to clear active search index: {err}"))?;
+            }
             let count = tx
                 .execute("DELETE FROM sessions WHERE archived_at IS NULL", [])
                 .map_err(|err| format!("failed to delete active session: {err}"))?;

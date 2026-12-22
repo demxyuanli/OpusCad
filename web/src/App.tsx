@@ -86,6 +86,11 @@ function App() {
     close: closeHistory,
     historyBusy,
     sessionHistory,
+    searchQuery: historySearchQuery,
+    searchResults: historySearchResults,
+    searchBusy: historySearchBusy,
+    search: handleSearchHistory,
+    backup: handleBackupSessionDatabase,
     load: loadSessionHistory,
     refreshAfterNewSession,
     open: handleOpenHistory,
@@ -644,6 +649,11 @@ function App() {
         historyOpen={historyOpen}
         sessionHistory={sessionHistory}
         historyBusy={historyBusy}
+        historySearchQuery={historySearchQuery}
+        historySearchResults={historySearchResults}
+        historySearchBusy={historySearchBusy}
+        onSearchHistory={handleSearchHistory}
+        onBackupHistory={handleBackupSessionDatabase}
         sending={sending}
         onCloseHistory={closeHistory}
         onLoadHistory={loadSessionHistory}

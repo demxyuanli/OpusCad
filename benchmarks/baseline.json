@@ -1,15 +1,15 @@
 {
   "format": "3dexplorer-eval-report",
   "version": 1,
-  "total": 53,
-  "passed": 53,
+  "total": 54,
+  "passed": 54,
   "failed": 0,
-  "verification_pass_rate": 0.925,
+  "verification_pass_rate": 0.926,
   "recovery_total": 16,
   "recovery_passed": 16,
   "recovery_rate": 1.0,
-  "total_tool_calls": 131,
-  "avg_tool_calls": 2.472,
+  "total_tool_calls": 132,
+  "avg_tool_calls": 2.444,
   "total_tool_failures": 19,
   "scenarios": [
     {
@@ -714,7 +714,7 @@
     },
     {
       "id": "session_archive_roundtrip",
-      "title": "Archive a session with workspace and checkpoints, then restore and delete it",
+      "title": "Archive a SQLite session with workspace and checkpoints, then restore and delete it",
       "passed": true,
       "verification_passed": true,
       "recovery": false,
@@ -728,7 +728,7 @@
     },
     {
       "id": "session_checkpoint_restore_rollback",
-      "title": "Roll back a checkpoint restore after a stale checkpoint cannot be deleted",
+      "title": "Restore archived SQLite checkpoints atomically and roll back to prior checkpoints",
       "passed": true,
       "verification_passed": true,
       "recovery": false,
@@ -742,7 +742,21 @@
     },
     {
       "id": "session_archive_legacy_guards",
-      "title": "Keep legacy archives compatible, reject invalid ids, and clear archives",
+      "title": "Migrate legacy JSON sessions, reject invalid ids, and clear archived rows",
+      "passed": true,
+      "verification_passed": true,
+      "recovery": false,
+      "recovered": false,
+      "tool_calls": 1,
+      "tool_failures": 0,
+      "feature_count": 1,
+      "final_shape": "Box 4.00 x 3.00 x 2.00",
+      "final_volume": 24.0,
+      "error": null
+    },
+    {
+      "id": "session_search_index_backup",
+      "title": "Search indexed sessions, verify checkpoint metadata, and back up the database",
       "passed": true,
       "verification_passed": true,
       "recovery": false,

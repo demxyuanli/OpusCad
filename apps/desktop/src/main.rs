@@ -109,6 +109,8 @@ fn main() {
             agent_host::confirm_tool_call,
             agent_host::export_conversation_markdown,
             session_commands::list_session_history,
+            session_commands::search_session_history,
+            session_commands::backup_session_database,
             session_commands::archive_current_session,
             session_commands::restore_archived_session,
             session_commands::delete_active_session,

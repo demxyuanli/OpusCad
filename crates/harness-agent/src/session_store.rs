@@ -97,6 +97,7 @@ pub struct SessionSummary {
     pub prompt_count: u32,
     pub timeline_len: usize,
     pub message_count: usize,
+    pub checkpoint_count: usize,
     pub updated_ms: u64,
 }
 
@@ -163,6 +164,7 @@ fn summary_from(
         prompt_count: snapshot.prompt_count,
         timeline_len: snapshot.timeline.len(),
         message_count: messages.len(),
+        checkpoint_count: snapshot.checkpoints.len(),
         updated_ms,
     }
 }
@@ -231,7 +233,7 @@ pub fn archive_session(
     let base = format!("{}-{}", file_stamp(), slug(&snapshot.title));
     let id = claim_archive_id(&tx, &base)?;
     let now = now_ms();
-    upsert_session_row(&tx, &id, snapshot, messages.len(), Some(now), true, now, now)?;
+    upsert_session_row(&tx, &id, snapshot, messages, Some(now), true, now, now)?;
     replace_messages(&tx, &id, messages)?;
     replace_timeline_entries(&tx, &id, &snapshot.timeline)?;
     if let Some(text) = workspace_json {
@@ -322,9 +324,11 @@ pub fn list_history(
     let conn = session_db::open(sessions_dir)?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, title, mode, prompt_count, timeline_len, message_count, updated_at
-             FROM sessions WHERE archived_at IS NOT NULL
-             ORDER BY updated_at DESC, id DESC",
+            "SELECT s.id, s.title, s.mode, s.prompt_count, s.timeline_len, s.message_count,
+                    s.updated_at,
+                    (SELECT COUNT(*) FROM checkpoint_index ci WHERE ci.session_id = s.id)
+             FROM sessions s WHERE s.archived_at IS NOT NULL
+             ORDER BY s.updated_at DESC, s.id DESC",
         )
         .map_err(|err| format!("failed to prepare session history query: {err}"))?;
     let rows = stmt
@@ -337,6 +341,7 @@ pub fn list_history(
                 prompt_count: row.get::<_, i64>(3)? as u32,
                 timeline_len: row.get::<_, i64>(4)? as usize,
                 message_count: row.get::<_, i64>(5)? as usize,
+                checkpoint_count: row.get::<_, i64>(7)? as usize,
                 updated_ms: row.get::<_, i64>(6)? as u64,
             })
         })
@@ -373,6 +378,8 @@ pub fn delete_archived(sessions_dir: &Path, id: &str) -> Result<(), String> {
     if removed == 0 {
         return Err(format!("archived session '{id}' was not found"));
     }
+    tx.execute("DELETE FROM sessions_fts WHERE session_id = ?1", params![id])
+        .map_err(|err| format!("failed to delete archived search index '{id}': {err}"))?;
     tx.execute("DELETE FROM workspaces WHERE slot = ?1", params![id])
         .map_err(|err| format!("failed to delete archived workspace '{id}': {err}"))?;
     tx.execute("DELETE FROM checkpoints WHERE scope = ?1", params![id])
@@ -402,6 +409,8 @@ pub fn clear_archived(sessions_dir: &Path) -> Result<usize, String> {
         ids
     };
     for id in &ids {
+        tx.execute("DELETE FROM sessions_fts WHERE session_id = ?1", params![id])
+            .map_err(|err| format!("failed to delete archived search index '{id}': {err}"))?;
         tx.execute("DELETE FROM workspaces WHERE slot = ?1", params![id])
             .map_err(|err| format!("failed to delete archived workspace '{id}': {err}"))?;
         tx.execute("DELETE FROM checkpoints WHERE scope = ?1", params![id])

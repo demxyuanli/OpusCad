@@ -323,7 +323,31 @@ export type SessionSummary = {
   prompt_count: number;
   timeline_len: number;
   message_count: number;
+  checkpoint_count: number;
   updated_ms: number;
+};
+
+export type SessionSearchHit = {
+  id: string;
+  title: string;
+  mode: string;
+  prompt_count: number;
+  timeline_len: number;
+  message_count: number;
+  updated_ms: number;
+  archived: boolean;
+  snippet: string;
+};
+
+export type SessionBackup = {
+  file: string;
+  relative_path: string;
+  path: string;
+  bytes: number;
+  sessions: number;
+  archived: number;
+  checkpoints: number;
+  listing: SandboxListing;
 };
 
 export type SessionHistory = {

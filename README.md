@@ -5,7 +5,7 @@
 - 用自然语言或其他大模型驱动参数化 B-Rep 建模，所有几何操作基于 Rust 移植的 OCCT 内核（[dogs](https://github.com/demxyuanli/dogs)）。
 - 原生嵌入式实时视口（winit + wgpu，经 rustcoin3d 渲染），支持多文档标签页、自动拟合、标准视图、显示模式与离屏截图。
 - 完整 Agent 协作循环：工作模式（Ask / Plan / Build / Inspect）、计划确认、统一工具结果信封、结构化自纠错、命名检查点回退、会话持久化与归档恢复。
-- 确定性离线评测与回归基线：53 个场景全通过、基线对比与结构化漂移报告。
+- 确定性离线评测与回归基线：54 个场景全通过、基线对比与结构化漂移报告。
 
 > 当前版本：`0.1.0`（本地与远端标签 `v0.1.0`、`v0.1.1`）。
 
@@ -46,11 +46,12 @@
 
 ### 持久化、插件与评测（R4）
 
-- **会话持久化（SQLite）**：所有会话状态统一存入 `sandbox/sessions/sessions.db`（`rusqlite` bundled）：`sessions` 表保存活动与归档会话快照/元数据，`messages` 与 `timeline_entries` 分表保存消息和时间线，`workspaces` 保存多标签文档工作区快照，`checkpoints` 按活动/归档作用域保存 `CP-nn` 检查点文档，`meta` 记录 schema 版本与活动会话指针；首次启动自动把旧版 `session.json`、`workspace.json`、`checkpoints/CP-*.json` 与 `archive/` 迁移进数据库并清理已迁移文件。
-- **会话历史与归档**：活动会话与归档会话同为 `sessions` 表中 `archived_at` 区分的数据行，归档行拥有独立工作区与检查点作用域；支持列表、恢复、删除、清空与“删除当前会话”；写入、恢复与检查点替换均在 SQLite 事务中完成（`prepare_checkpoint_restore` 备份活动检查点集合以便回滚）。
+- **会话持久化（SQLite）**：所有会话状态统一存入 `sandbox/sessions/sessions.db`（`rusqlite` bundled）：`sessions` 表保存活动与归档会话快照/元数据，`messages` 与 `timeline_entries` 分表保存消息和时间线，`workspaces` 保存多标签文档工作区快照，`checkpoints` 按活动/归档作用域保存 `CP-nn` 检查点文档，`checkpoint_index` 关联索引表保存各会话检查点元数据（轮次、标签、时间线/历史长度），`sessions_fts`（FTS5 trigram）索引会话标题与消息/时间线全文，`meta` 记录 schema 版本（当前 v2）与活动会话指针；首次启动自动把旧版 `session.json`、`workspace.json`、`checkpoints/CP-*.json` 与 `archive/` 迁移进数据库并清理已迁移文件；旧版 v1 数据库自动升级并重建检查点索引与全文索引。
+- **会话历史与归档**：活动会话与归档会话同为 `sessions` 表中 `archived_at` 区分的数据行，归档行拥有独立工作区与检查点作用域；支持列表、全文搜索（标题/消息内容，短查询回退 LIKE）、恢复、删除、清空与“删除当前会话”；写入、恢复与检查点替换均在 SQLite 事务中完成（`prepare_checkpoint_restore` 备份活动检查点集合以便回滚）。
+- **在线备份**：历史弹窗“备份数据库”通过 `VACUUM INTO` 将一致性快照写入 `sandbox/exports/session-backup-<时间戳>.db`，并校验备份完整性（`PRAGMA integrity_check`）与会话/归档/检查点计数。
 - **对话导出**：将当前会话完整导出为 Markdown 到 `sandbox/exports/conversation-<时间戳>-<轮次>.md`。
 - **插件 SDK**：`sandbox/plugins/*.json` 通过 Schema-driven manifest 注册新工具与 `auto` / `confirm` 审批策略，不修改 Agent 主循环；提供 `echo` / `sum` 处理器与 MCP `tools/list` manifest 转换桥。
-- **评测与基线**：`harness-eval` 提供 53 个确定性场景（基础特征、编辑重放与回滚、导入导出、故障恢复、R3/R4 工具域、会话归档与恢复回滚），生成 JSON 报告、基线对比漂移报告，并可在桌面 Evaluation 面板直接运行。
+- **评测与基线**：`harness-eval` 提供 54 个确定性场景（基础特征、编辑重放与回滚、导入导出、故障恢复、R3/R4 工具域、会话归档与恢复回滚、搜索索引与在线备份），生成 JSON 报告、基线对比漂移报告，并可在桌面 Evaluation 面板直接运行。
 
 ---
 
@@ -77,7 +78,7 @@ flowchart TB
         CC["harness-cad<br/>Feature / CadDocument / replay / verify / project v3"]
         CV["harness-viz<br/>viewport / scenes / cad bridge"]
         CP["harness-plugin<br/>manifest / registry / echo / sum"]
-        CE["harness-eval<br/>53 scenarios / baseline / drift report"]
+        CE["harness-eval<br/>54 scenarios / baseline / drift report"]
     end
 
     DOGS["dogs<br/>Rust OCCT B-Rep kernel (sibling repo)"]
@@ -104,16 +105,16 @@ flowchart TB
 | 路径 | 职责 |
 |---|---|
 | `crates/harness-ai` | 模型提供方适配：OpenAI / DeepSeek 兼容流式与非流式 API、SSE 解析、配置合并与环境变量回退、连接探测 |
-| `crates/harness-agent` | Agent 循环、工具目录与参数校验、模式策略、计划确认、检查点回退、统一信封、动态上下文、会话持久化与归档、对话 Markdown 导出、本地确定性意图解析 |
+| `crates/harness-agent` | Agent 循环、工具目录与参数校验、模式策略、计划确认、检查点回退、统一信封、动态上下文、SQLite 会话持久化/全文搜索/在线备份与归档、对话 Markdown 导出、本地确定性意图解析 |
 | `crates/harness-cad` | `CadSpec` / `Feature` / `CadDocument` / 重放 / 五项验证 / 查询 / 工程 v3 IO，桥接 dogs B-Rep 内核 |
 | `crates/harness-viz` | 视口渲染线程、显示模式、场景与 CAD 构建结果呈现桥接、离屏截图 |
 | `crates/harness-plugin` | 插件 manifest 校验与注册、审批策略、示例处理器、MCP manifest 转换 |
-| `crates/harness-eval` | 无头工具执行器、确定性场景提供方与故障注入、53 场景验证、报告与基线漂移 CLI |
+| `crates/harness-eval` | 无头工具执行器、确定性场景提供方与故障注入、54 场景验证、报告与基线漂移 CLI |
 | `apps/desktop` | Tauri v2 桌面宿主：窗口/无边框标题栏能力、命令注册、Agent 线程、视口宿主线程、沙箱与平台对话框 |
 | `web` | React 19 + TypeScript + Vite 前端工作台 |
 | `data/occ` | STEP / OBJ 示例模型（由 Git LFS 管理） |
 | `docs` | `requirements.md` 需求规格与 `design.md` 详细设计（模块、协议、状态流、测试与实施记录） |
-| `benchmarks` | `baseline.json` 53 场景回归基线 |
+| `benchmarks` | `baseline.json` 54 场景回归基线 |
 
 ---
 
@@ -227,7 +228,7 @@ Show the PBR sphere showcase
 ### 检查点、历史与归档
 
 - 每轮对话自动生成 `CP-nn` 检查点，时间线中显示检查点芯片；在检查点芯片或回退入口可将时间线、消息与活动文档恢复到该检查点。
-- Agent 头部“历史”按钮打开会话历史弹窗：归档当前会话、刷新归档列表、恢复、删除、清空归档。恢复会校验会话、工作区与活动模型，并在失败时回滚。
+- Agent 头部“历史”按钮打开会话历史弹窗：搜索活动与归档会话、归档当前会话、刷新归档列表、恢复、删除、清空归档、在线备份会话数据库。恢复会校验会话、工作区与活动模型，并在失败时回滚。
 - Agent 头部“导出对话”把当前会话导出为 Markdown 到沙箱 `exports/`。
 
 ### 沙箱与数据目录
@@ -236,13 +237,13 @@ Show the PBR sphere showcase
 
 ```text
 sandbox/
-├── exports/      # 导出模型与对话 Markdown、评测报告
+├── exports/      # 导出模型与对话 Markdown、会话数据库备份、评测报告
 ├── imports/      # 导入的 STEP / BREP 源文件
 ├── projects/     # 工程 .3dxproj（v3）
 ├── captures/     # viewport_capture 截图 capture-nnn.png
 ├── plugins/      # 插件 manifest *.json
 └── sessions/
-    └── sessions.db   # SQLite: sessions / messages / timeline_entries / workspaces / checkpoints / meta
+    └── sessions.db   # SQLite: sessions / messages / timeline_entries / workspaces / checkpoints / checkpoint_index / sessions_fts / meta
 ```
 
 ### 插件示例
@@ -280,7 +281,7 @@ sandbox/
 
 ## 评测与回归基线
 
-命令行运行全部 53 个确定性场景，并与基线对比：
+命令行运行全部 54 个确定性场景，并与基线对比：
 
 ```powershell
 cargo run --release -p harness-eval -- `
@@ -292,9 +293,9 @@ cargo run --release -p harness-eval -- `
 - 当前基线期望输出：
 
 ```text
-summary: passed=53/53 verification_rate=0.925 recovery_rate=1.000 avg_tool_calls=2.472 total_tool_calls=131 total_tool_failures=19
+summary: passed=54/54 verification_rate=0.926 recovery_rate=1.000 avg_tool_calls=2.444 total_tool_calls=132 total_tool_failures=19
 baseline: match (benchmarks/baseline.json)
-drift report: target/eval-drift.json (8 metric(s), 53 scenario(s))
+drift report: target/eval-drift.json (8 metric(s), 54 scenario(s))
 ```
 
 - 更新基线（会改写 `benchmarks/baseline.json`，仅在确认行为变更符合预期时使用）：
@@ -309,7 +310,7 @@ cargo run --release -p harness-eval -- --update-baseline benchmarks/baseline.jso
 
 - 基础 18 场景：原始体、布尔、圆角、特征编辑重放与失败回滚、工程保存/加载/v1 迁移、导入工程重放、STEP 导出往返、拒绝导出的阻断、变换、撤销/重做、参数错误与注入故障恢复。
 - 扩展 32 场景：倒角 / 抽壳 / 楔形 / 阵列 / 镜像 / 扫掠的正向、编辑重放与参数恢复；按 `FeatureId` / 名称编辑与重命名；测量 / 拓扑 / 剖切查询及恢复；标准视图、截图及恢复；插件工具与参数恢复。
-- 会话归档 3 场景：归档/列表/恢复/删除往返、检查点清理失败与备份读取失败回滚、旧版单文件归档兼容与非法 id 守卫。
+- 会话存储 4 场景：归档/列表/恢复/删除往返、检查点清理失败与备份读取失败回滚、旧版单文件归档兼容与非法 id 守卫、FTS/短查询搜索与检查点元数据索引、在线备份与删除索引清理。
 
 ---
 
@@ -328,7 +329,7 @@ cargo run --release -p harness-eval -- --update-baseline benchmarks/baseline.jso
 - **中英文对齐**：新增界面文案必须同时更新 `web/src/i18n/en.ts` 与 `zh-CN.ts`（`MessageKey` 类型约束）；设计蓝图内容同步更新 `web/src/design/content.en.ts` 与 `content.zh-CN.ts`。
 - **无阻塞对话框**：前端禁止使用 `window.confirm` / `alert` 等原生阻塞弹窗，统一使用 `InlineConfirmBar` + `useInlineConfirm`。
 - **不自动生成测试程序/说明文档**：仓库约定不随意新增测试二进制或说明 MD；对已有 `docs/` 文档做必要同步。
-- **重构保持行为不变**：优先语义等价地拆分/迁移，保留初始化与错误文案；拆分后必须通过编译、前端构建、评测 `53/53` 与 `baseline: match`。
+- **重构保持行为不变**：优先语义等价地拆分/迁移，保留初始化与错误文案；拆分后必须通过编译、前端构建、评测 `54/54` 与 `baseline: match`。
 - **验证命令汇总**：
 
 ```powershell

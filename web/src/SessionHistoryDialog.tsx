@@ -2,15 +2,20 @@ import { useEffect, useState } from "react";
 
 import InlineConfirmBar from "./InlineConfirmBar";
 import { useI18n } from "./i18n";
-import type { SessionHistory } from "./types";
+import type { SessionHistory, SessionSearchHit } from "./types";
 import { useInlineConfirm } from "./useInlineConfirm";
 
 type SessionHistoryDialogProps = {
   history: SessionHistory | null;
   busy: boolean;
+  searchQuery: string;
+  searchResults: SessionSearchHit[];
+  searchBusy: boolean;
   sending: boolean;
   onClose: () => void;
   onRefresh: () => void;
+  onSearch: (query: string) => void;
+  onBackup: () => void;
   onArchive: () => void;
   onRestore: (id: string) => void;
   onDelete: (id: string) => void;
@@ -40,9 +45,14 @@ function formatTime(ms: number, locale: string): string {
 export default function SessionHistoryDialog({
   history,
   busy,
+  searchQuery,
+  searchResults,
+  searchBusy,
   sending,
   onClose,
   onRefresh,
+  onSearch,
+  onBackup,
   onArchive,
   onRestore,
   onDelete,
@@ -51,12 +61,22 @@ export default function SessionHistoryDialog({
 }: SessionHistoryDialogProps) {
   const { t, locale } = useI18n();
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [query, setQuery] = useState(searchQuery);
   const {
     pending: pendingConfirm,
     request: requestConfirm,
     cancel: cancelConfirm,
   } = useInlineConfirm<PendingConfirm>({ disabled: busy });
   const archived = history?.archived ?? [];
+  const searching = query.trim().length > 0;
+
+  useEffect(() => {
+    if (query === searchQuery) {
+      return;
+    }
+    const timer = window.setTimeout(() => onSearch(query), 180);
+    return () => window.clearTimeout(timer);
+  }, [onSearch, query, searchQuery]);
 
   useEffect(() => {
     if (!busy) {
@@ -201,6 +221,14 @@ export default function SessionHistoryDialog({
             </button>
             <button
               type="button"
+              className="preset-chip session-backup-button"
+              onClick={onBackup}
+              disabled={busy || sending}
+            >
+              {t("session.backup")}
+            </button>
+            <button
+              type="button"
               className="preset-chip session-danger session-delete-active-button"
               onClick={requestDeleteActive}
               disabled={busy || sending || !activeHasContent}
@@ -210,21 +238,94 @@ export default function SessionHistoryDialog({
           </div>
         </div>
 
+        <div className="session-search">
+          <input
+            type="search"
+            className="session-search-input"
+            value={query}
+            placeholder={t("session.searchPlaceholder")}
+            aria-label={t("session.searchPlaceholder")}
+            onChange={(event) => setQuery(event.target.value)}
+            disabled={busy}
+          />
+          {searching && !searchBusy ? (
+            <span className="session-count">{searchResults.length}</span>
+          ) : null}
+        </div>
+
         <div className="session-list-head">
-          <span>{t("session.archived")}</span>
-          <span className="session-count">{archived.length}</span>
-          <button
-            type="button"
-            className="preset-chip session-danger session-clear-button"
-            onClick={requestClear}
-            disabled={busy || sending || archived.length === 0}
-          >
-            {t("session.clearAll")}
-          </button>
+          <span>{searching ? t("session.searchResults") : t("session.archived")}</span>
+          <span className="session-count">{searching ? searchResults.length : archived.length}</span>
+          {!searching ? (
+            <button
+              type="button"
+              className="preset-chip session-danger session-clear-button"
+              onClick={requestClear}
+              disabled={busy || sending || archived.length === 0}
+            >
+              {t("session.clearAll")}
+            </button>
+          ) : null}
         </div>
 
         <div className="session-list">
-          {archived.length === 0 ? (
+          {searching ? (
+            searchBusy ? (
+              <div className="session-empty">{t("session.searching")}</div>
+            ) : searchResults.length === 0 ? (
+              <div className="session-empty">{t("session.searchEmpty")}</div>
+            ) : (
+              searchResults.map((item) => (
+                <div className="session-row session-search-row" key={item.id}>
+                  <div className="session-row-main">
+                    <div className="session-row-title" title={item.id}>
+                      {item.title}
+                      <span
+                        className={
+                          item.archived
+                            ? "session-badge"
+                            : "session-badge session-badge-active"
+                        }
+                      >
+                        {item.archived ? t("session.archivedBadge") : t("session.activeBadge")}
+                      </span>
+                    </div>
+                    <div className="session-meta">
+                      {t("session.searchHitMeta", {
+                        mode: item.mode,
+                        turns: item.prompt_count,
+                        messages: item.message_count,
+                      })}{" "}
+                      / {t("session.updated", { time: formatTime(item.updated_ms, locale) })}
+                    </div>
+                    {item.snippet ? <div className="session-snippet">{item.snippet}</div> : null}
+                  </div>
+                  {item.archived ? (
+                    <div className="session-actions">
+                      <button
+                        type="button"
+                        className="preset-chip"
+                        onClick={() => handleRestore(item.id)}
+                        disabled={busy || sending}
+                      >
+                        {restoringId === item.id
+                          ? t("session.restoring")
+                          : t("session.restore")}
+                      </button>
+                      <button
+                        type="button"
+                        className="preset-chip session-danger session-delete-button"
+                        onClick={() => requestDelete(item.id, item.title)}
+                        disabled={busy || sending}
+                      >
+                        {t("session.delete")}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ))
+            )
+          ) : archived.length === 0 ? (
             <div className="session-empty">{t("session.empty")}</div>
           ) : (
             archived.map((item) => (
@@ -238,6 +339,7 @@ export default function SessionHistoryDialog({
                       mode: item.mode,
                       turns: item.prompt_count,
                       messages: item.message_count,
+                      checkpoints: item.checkpoint_count,
                     })}{" "}
                     / {t("session.updated", { time: formatTime(item.updated_ms, locale) })}
                   </div>

@@ -14,7 +14,9 @@ import type {
   PublicProviderConfig,
   RectInput,
   SandboxListing,
+  SessionBackup,
   SessionHistory,
+  SessionSearchHit,
   ViewportStatus,
 } from "./types";
 
@@ -145,6 +147,14 @@ export function exportConversationMarkdown(): Promise<ConversationExport> {
 
 export function listSessionHistory(): Promise<SessionHistory> {
   return invoke<SessionHistory>("list_session_history");
+}
+
+export function searchSessionHistory(query: string): Promise<SessionSearchHit[]> {
+  return invoke<SessionSearchHit[]>("search_session_history", { query });
+}
+
+export function backupSessionDatabase(): Promise<SessionBackup> {
+  return invoke<SessionBackup>("backup_session_database");
 }
 
 export function archiveCurrentSession(): Promise<SessionHistory> {

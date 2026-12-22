@@ -18,7 +18,7 @@ const content: DesignDocumentContent = {
   alternativesLabel: "Alternatives",
   footerTitle: "Next horizon",
   footerText:
-    "D1–D4 are confirmed and R1–R4 are implemented and verified by cargo check, the frontend build, the release build, and the 53-scenario eval baseline. Future work can add direct 3D edit handles, sketch constraints, parameter expressions, and external MCP transport.",
+    "D1–D4 are confirmed and R1–R4 are implemented and verified by cargo check, the frontend build, the release build, and the 54-scenario eval baseline. Future work can add direct 3D edit handles, sketch constraints, parameter expressions, and external MCP transport.",
   topLabel: "Back to top",
   sections: [
     {
@@ -289,7 +289,7 @@ const content: DesignDocumentContent = {
               "file.import, file.export, project.save, project.load (project v3 compatible with v1/v2)",
               "confirm",
             ],
-            ["Eval", "Benchmarks and reports", "harness-eval with 53 scenarios, baseline comparison, and drift report; plugin tools are schema-registered", "auto / manifest"],
+            ["Eval", "Benchmarks and reports", "harness-eval with 54 scenarios, baseline comparison, and drift report; plugin tools are schema-registered", "auto / manifest"],
           ],
         },
         {
@@ -399,7 +399,7 @@ const content: DesignDocumentContent = {
             ],
             [
               "harness-eval",
-              "53 scenarios (including session archive and checkpoint restore rollback), baseline JSON, drift report, plugin tooling, and recovery-path coverage.",
+              "54 scenarios (including session archive, checkpoint restore rollback, and search index + backup), baseline JSON, drift report, plugin tooling, and recovery-path coverage.",
             ],
             [
               "apps/desktop",
@@ -433,7 +433,7 @@ const content: DesignDocumentContent = {
           kind: "figure",
           figure: "roadmap",
           caption:
-            "Phase sequence. R1–R4 are all implemented and verified by the builds and the 53-scenario eval baseline.",
+            "Phase sequence. R1–R4 are all implemented and verified by the builds and the 54-scenario eval baseline.",
         },
         {
           kind: "steps",
@@ -460,7 +460,7 @@ const content: DesignDocumentContent = {
               index: "R4",
               tag: "Implemented",
               title: "Ecosystem and trust",
-              body: "Sessions, messages, timelines, workspaces, CP-nn checkpoints, and archives persisted in a SQLite session database (sandbox/sessions/sessions.db) with automatic legacy JSON migration, viewport.capture offscreen PNG with multimodal context injection, schema-driven plugin SDK (sandbox/plugins) with MCP manifest conversion, and a 53-scenario eval baseline with a structured drift report.",
+              body: "Sessions, messages, timelines, workspaces, CP-nn checkpoints, and archives persisted in a SQLite session database (sandbox/sessions/sessions.db) with automatic legacy JSON migration, schema v2 upgrades, relational checkpoint metadata index, FTS5 session search, and online VACUUM INTO backup to sandbox/exports; viewport.capture offscreen PNG with multimodal context injection, schema-driven plugin SDK (sandbox/plugins) with MCP manifest conversion, and a 54-scenario eval baseline with a structured drift report.",
             },
           ],
         },
@@ -468,7 +468,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "Current status",
-          text: "R1–R4 are complete: cargo check --workspace, the frontend build, and the desktop release build pass; harness-eval is 53/53 with baseline match and zero drift.",
+          text: "R1–R4 are complete: cargo check --workspace, the frontend build, and the desktop release build pass; harness-eval is 54/54 with baseline match and zero drift.",
         },
       ],
     },
@@ -520,7 +520,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "Implementation status",
-          text: "R1–R4 corresponding to D1–D4 are implemented and verified by the builds, the release build, and the 53-scenario eval baseline; future work preserves the verified collaboration protocol and verification gates.",
+          text: "R1–R4 corresponding to D1–D4 are implemented and verified by the builds, the release build, and the 54-scenario eval baseline; future work preserves the verified collaboration protocol and verification gates.",
         },
       ],
     },
