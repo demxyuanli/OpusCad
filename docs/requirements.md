@@ -283,7 +283,7 @@
 ### 6.4 可维护性（NFR-MAINT）
 
 - **NFR-MAINT-01 模块边界**：按职责划分为 `harness-ai`、`harness-agent`、`harness-cad`、`harness-eval`、`harness-viz`、`apps/desktop` 与 `web`。
-- **NFR-MAINT-02 文件规模**：单个 Rust 源文件不超过 800 行；超限时拆分为子模块（当前最大 Rust 文件 633 行，`crates/harness-eval/src/scenarios_ext.rs`；会话归档存储位于 `crates/harness-agent/src/session_store.rs`，会话归档评测场景位于 `crates/harness-eval/src/session_archive.rs`）。
+- **NFR-MAINT-02 文件规模**：单个 Rust 源文件不超过 800 行；超限时拆分为子模块（当前最大 Rust 文件 614 行，`crates/harness-viz/src/viewport/render.rs`；会话归档存储位于 `crates/harness-agent/src/session_store.rs`，会话归档评测场景位于 `crates/harness-eval/src/session_archive.rs`）。
 - **NFR-MAINT-03 代码规范**：程序代码中不使用中文注释，不使用超出 ASCII 范围的字符串字面量；注释与标识符使用英文；用户可见中文由模型生成而非硬编码。
 - **NFR-MAINT-04 可测试数据**：仓库提供 `data/occ` 下的真实 STEP 样本（`a3n00.stp`、`acs10.stp`、`ATU01038.step`、`bottom.step`、`motoc.step` 等）用于导入验证；`benchmarks/baseline.json` 保存最新回归基线。
 
