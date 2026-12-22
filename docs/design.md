@@ -98,7 +98,7 @@ graph TD
 │   ├── harness-ai/                 模型提供方适配层
 │   │   └── src/{lib,config,message,provider,sse,openai}.rs
 │   ├── harness-agent/              Agent 循环与工具系统
-│   │   └── src/{lib,runner,tools,tool_defs,tool_args,policy,session,intent,intent_edit,local_provider,text_tool_calls}.rs (+ intent/spec.rs)
+│   │   └── src/{lib,runner,tools,tool_defs,tool_args,policy,session,intent,intent_edit,local_provider,text_tool_calls}.rs (+ intent/{spec,lexer,intro}.rs)
 │   ├── harness-cad/                B-Rep 几何内核桥接
 │   │   └── src/{lib,spec,model,verify,feature,document,io}.rs (+ document/replay/shell.rs)
 │   ├── harness-eval/               无头评测与回归基准
@@ -435,6 +435,7 @@ CadDocument {
   - 圆角：`detect_fillet` 解析含 `fillet` 的提示，提取 `edge/edges <indices>` 与 `radius/r <value>`（半径数值必填，边默认 `[0]`）。
   - 识别为结构指令时不再解析原始体/布尔/导入导出动作，仅继续处理示例场景、显示模式、相机复位、撤销/重做/历史等独立指令。
 - 常规解析顺序：检测导入 → 否则布尔（`detect_kind` 取操作数类型，定位关键词 `with` 等之后的类型）→ 否则原始体；随后导出、示例场景、显示模式、相机复位、undo/redo/history；动作列表为空时 `Explain`。
+- 词法分析、向量参数解析与开场说明构建分别位于 `intent/lexer.rs`（140 行，`Token` / `lex` / `strip_transform_tokens` / `strip_quotes` / `parse_vec3_after` / `word_at`）、`intent/intro.rs`（74 行，`build_intro`）与 `intent/spec.rs`；`intent.rs` 保留 `Action` / `Intent`、`parse` 主流程与关键词检测并重导出原 `pub(crate)` 接口。
 - 参数解析 `parse_spec`（位于子模块 `intent/spec.rs`，`intent.rs` 重导出 `Field` / `key_field`）：先按键名匹配（`width/w`、`depth/d`、`height/h`、`radius/r`、`top_radius/top`、`major_radius/major`、`minor_radius/minor`、`hole_radius/hole`、`base_radius/base`、`deflection/def/tolerance`，允许 `top radius` 等双词形式），再按类型字段顺序消费剩余自由数字。
 - `build_intro` 为每个动作生成英文规划说明，`Explain` 给出示例提示清单。
 
@@ -955,4 +956,5 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 - 评测场景拆分：`crates/harness-eval/src/scenarios_ext.rs`（633 行）拆分为模块根 `scenarios_ext.rs`（13 行，组合入口）、`scenarios_ext/plans.rs`（178 行，脚本/恢复计划与预载辅助）、`scenarios_ext/features.rs`（304 行，倒角/抽壳/楔形/阵列/镜像/扫掠/命名特征场景）、`scenarios_ext/tools.rs`（197 行，查询/视口/插件场景），保持 53 个评测场景 ID、提示、验证函数与基线结果完全不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 - 视口截图逻辑拆分：`crates/harness-viz/src/viewport/render.rs`（614 行）将 `UserEvent::Capture` 分支的离屏渲染、`catch_unwind` 隔离、错误回写与 PNG 编码迁入 `crates/harness-viz/src/viewport/render/capture.rs`（56 行，`ViewportApp::handle_capture`），`render.rs` 降至 572 行并保持事件循环、崩溃恢复与截图行为不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 - 桌面入口命令拆分：`apps/desktop/src/main.rs`（589 行）将视口、工作区标签页与历史命令（`set_viewport_rect`、`get_viewport_status`、`get_document_workspace`、`create_document_tab`、`activate_document_tab`、`close_document_tab`、`get_document_history`、`undo_document`、`redo_document`、`set_scene`、`set_display_mode`、`reset_camera`）及 `present_restored` / `shutdown_viewport` 迁入 `apps/desktop/src/viewport_commands.rs`（344 行），将文档/特征/工程命令（`edit_document_feature`、`save_project_file`、`load_project_file`、`set_cad_shape`）及 `FeatureEditResponse` / `CadShapeInput` 迁入 `apps/desktop/src/document_commands.rs`（143 行）；`main.rs` 降至 125 行，仅保留模块注册、`ViewportState`、启动恢复与 `invoke_handler` 路由（命令顺序、参数、返回值与错误文案不变）；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
+- 意图解析拆分：`crates/harness-agent/src/intent.rs`（579 行）将 `Token`、`lex`、`is_word_alpha` / `is_unit_alpha`、`word_at`、`strip_transform_tokens`、`strip_quotes`、`parse_vec3_after` 迁入 `intent/lexer.rs`（140 行），将 `build_intro` 迁入 `intent/intro.rs`（74 行），`intent.rs` 降至 374 行并重导出 `Token`、`word_at`、`strip_quotes`、`parse_vec3_after` 以保持 `intent_edit.rs` 导入不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 
