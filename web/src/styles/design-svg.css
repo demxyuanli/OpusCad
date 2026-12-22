@@ -1,0 +1,607 @@
+/* SVG diagram primitives */
+.dd-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dd-svg text {
+  font-family: var(--font-ui);
+}
+
+.dd-svg .dd-mono {
+  font-family: var(--mono);
+}
+
+.dd-canvas {
+  fill: var(--panel);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-grid {
+  fill: none;
+  stroke: rgba(var(--tint-rgb), 0.07);
+  stroke-width: 0.7;
+}
+
+.dd-grid-strong {
+  fill: none;
+  stroke: rgba(var(--tint-rgb), 0.09);
+  stroke-width: 0.7;
+}
+
+.dd-window {
+  fill: var(--panel);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-titlebar-dot {
+  fill: var(--faint);
+  opacity: 0.5;
+}
+
+.dd-zone {
+  fill: var(--panel-2);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-zone-label {
+  fill: var(--faint);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.dd-panel {
+  fill: var(--panel);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-node {
+  fill: var(--panel-3);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-node-accent {
+  fill: var(--accent-soft);
+  stroke: rgba(var(--accent-rgb), 0.55);
+  stroke-width: 1;
+}
+
+.dd-node-green {
+  fill: var(--green-soft);
+  stroke: rgba(var(--green-rgb), 0.55);
+  stroke-width: 1;
+}
+
+.dd-node-amber {
+  fill: rgba(var(--amber-rgb), 0.12);
+  stroke: rgba(var(--amber-rgb), 0.5);
+  stroke-width: 1;
+}
+
+.dd-node-text {
+  fill: var(--text-soft);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.dd-node-text-accent {
+  fill: var(--accent-ink-strong);
+}
+
+.dd-micro-label {
+  font-size: 8.5px;
+}
+
+.dd-text-muted {
+  fill: var(--faint);
+  font-size: 8.5px;
+}
+
+.dd-micro {
+  font-size: 8px;
+  fill: var(--faint);
+  letter-spacing: 0.06em;
+}
+
+.dd-body-text {
+  fill: var(--text-soft);
+  font-size: 10.5px;
+}
+
+.dd-card-bg {
+  fill: var(--panel-2);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-card-title {
+  fill: var(--faint);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.dd-bar {
+  fill: rgba(var(--tint-rgb), 0.1);
+}
+
+.dd-bar-accent {
+  fill: rgba(var(--accent-rgb), 0.34);
+}
+
+.dd-bar-soft {
+  fill: rgba(var(--accent-rgb), 0.16);
+}
+
+.dd-bubble-user {
+  fill: var(--accent-soft);
+  stroke: rgba(var(--accent-rgb), 0.28);
+  stroke-width: 1;
+}
+
+.dd-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-line-strong {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-pin {
+  fill: var(--accent);
+}
+
+.dd-pin-text {
+  fill: var(--on-accent);
+  font-size: 8px;
+  font-weight: 700;
+  font-family: var(--mono);
+}
+
+.dd-send-glyph {
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dd-stage {
+  fill: var(--stage-surface-bg);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-tab {
+  fill: transparent;
+  stroke: transparent;
+}
+
+.dd-tab-active {
+  fill: var(--accent-soft);
+  stroke: rgba(var(--accent-rgb), 0.45);
+  stroke-width: 1;
+}
+
+.dd-tab-text {
+  fill: var(--muted);
+  font-size: 6.6px;
+  font-weight: 500;
+}
+
+.dd-tab-text-active {
+  fill: var(--accent-ink-strong);
+  font-size: 6.6px;
+  font-weight: 600;
+}
+
+.dd-doc-preview {
+  fill: var(--panel-2);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-ring {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-center-ring {
+  fill: var(--panel-2);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-center-title {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.dd-center-sub {
+  fill: var(--faint);
+  font-size: 8.5px;
+}
+
+.dd-dot-accent {
+  fill: var(--accent);
+}
+
+.dd-dot-green {
+  fill: var(--green);
+}
+
+.dd-dot-amber {
+  fill: var(--amber);
+}
+
+.dd-dot-red {
+  fill: var(--red);
+}
+
+.dd-dot-faint {
+  fill: var(--faint);
+  opacity: 0.55;
+}
+
+.dd-arrow {
+  fill: none;
+  stroke: var(--faint);
+  stroke-width: 1.1;
+}
+
+.dd-arrow-stroke {
+  stroke: var(--faint);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.dd-arrow-head {
+  fill: var(--faint);
+}
+
+.dd-arrow-head-accent {
+  fill: var(--accent);
+}
+
+.dd-arrow-head-red {
+  fill: var(--red);
+}
+
+.dd-arrow-head-amber {
+  fill: var(--amber);
+}
+
+.dd-arrow-accent {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.3;
+}
+
+.dd-arrow-red {
+  fill: none;
+  stroke: var(--red);
+  stroke-width: 1.2;
+}
+
+.dd-arrow-amber {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1.2;
+}
+
+.dd-solid-top {
+  fill: rgba(var(--accent-rgb), 0.24);
+  stroke: rgba(var(--accent-rgb), 0.82);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.dd-solid-left {
+  fill: rgba(var(--accent-rgb), 0.13);
+  stroke: rgba(var(--accent-rgb), 0.78);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.dd-solid-right {
+  fill: rgba(var(--accent-rgb), 0.07);
+  stroke: rgba(var(--accent-rgb), 0.78);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.dd-solid-inner {
+  fill: var(--panel);
+  stroke: rgba(var(--accent-rgb), 0.5);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.dd-face-hole {
+  fill: var(--panel);
+  stroke: rgba(var(--accent-rgb), 0.85);
+  stroke-width: 1.2;
+}
+
+.dd-face-hole-ghost {
+  fill: none;
+  stroke: rgba(var(--accent-rgb), 0.35);
+  stroke-width: 1;
+}
+
+.dd-face-select {
+  fill: rgba(var(--accent-rgb), 0.42);
+  stroke: var(--accent);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.dd-face-ghost {
+  fill: var(--panel-2);
+  stroke: rgba(var(--accent-rgb), 0.6);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.dd-edge-soft {
+  fill: none;
+  stroke: rgba(var(--accent-rgb), 0.45);
+  stroke-width: 1;
+}
+
+.dd-measure-ring {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1;
+}
+
+.dd-dim {
+  stroke: var(--amber);
+  stroke-width: 1;
+}
+
+.dd-dim-text {
+  fill: var(--warning-ink);
+  font-size: 9px;
+}
+
+.dd-green-fill {
+  fill: var(--green-soft);
+  stroke: rgba(var(--green-rgb), 0.4);
+  stroke-width: 1;
+}
+
+.dd-check {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dd-check-sm {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dd-green-text {
+  fill: var(--green);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.dd-green-text-sm {
+  font-size: 8.5px;
+}
+
+.dd-green-text-xs {
+  font-size: 8px;
+}
+
+.dd-amber-text {
+  fill: var(--warning-ink);
+}
+
+.dd-phase-green {
+  fill: var(--green-soft);
+  stroke: rgba(var(--green-rgb), 0.45);
+  stroke-width: 1;
+}
+
+.dd-phase-accent {
+  fill: var(--accent-soft);
+  stroke: rgba(var(--accent-rgb), 0.5);
+  stroke-width: 1;
+}
+
+.dd-phase-amber {
+  fill: rgba(var(--amber-rgb), 0.12);
+  stroke: rgba(var(--amber-rgb), 0.45);
+  stroke-width: 1;
+}
+
+.dd-phase-muted {
+  fill: rgba(var(--tint-rgb), 0.05);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-phase-text {
+  fill: var(--text-soft);
+  font-size: 8.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+}
+
+.dd-stage-title {
+  fill: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dd-stage-caption {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+.dd-band {
+  fill: var(--panel-2);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-band-title {
+  fill: var(--faint);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.dd-chip {
+  fill: var(--panel-3);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-chip-accent {
+  fill: var(--accent-soft);
+  stroke: rgba(var(--accent-rgb), 0.55);
+  stroke-width: 1.2;
+}
+
+.dd-chip-planned {
+  fill: transparent;
+  stroke: var(--faint);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.dd-chip-kernel {
+  fill: rgba(var(--accent-rgb), 0.09);
+  stroke: rgba(var(--accent-rgb), 0.42);
+  stroke-width: 1;
+}
+
+.dd-chip-text {
+  fill: var(--text-soft);
+  font-size: 9px;
+  font-family: var(--mono);
+}
+
+.dd-legend-solid {
+  stroke: var(--border-strong);
+  stroke-width: 2;
+}
+
+.dd-legend-dashed {
+  stroke: var(--faint);
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.dd-legend-text {
+  fill: var(--faint);
+  font-size: 8.5px;
+}
+
+.dd-box {
+  fill: var(--panel-2);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.dd-box-accent {
+  fill: var(--accent-soft);
+  stroke: rgba(var(--accent-rgb), 0.55);
+  stroke-width: 1.2;
+}
+
+.dd-box-green {
+  fill: var(--green-soft);
+  stroke: rgba(var(--green-rgb), 0.55);
+  stroke-width: 1.2;
+}
+
+.dd-box-text {
+  fill: var(--text-soft);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.dd-red-fill {
+  fill: var(--red-soft);
+  stroke: rgba(var(--red-rgb), 0.4);
+  stroke-width: 1;
+}
+
+.dd-red-title {
+  fill: var(--danger-ink);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.dd-red-text {
+  fill: var(--danger-ink);
+}
+
+.dd-small-copy {
+  font-size: 8.5px;
+}
+
+.dd-eval-band {
+  fill: var(--panel-2);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.dd-road-tick {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.dd-road-title {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dd-road-tag {
+  fill: var(--faint);
+  font-size: 8.5px;
+}
+
+.dd-road-track {
+  fill: rgba(var(--tint-rgb), 0.07);
+}
+
+.dd-road-bar {
+  fill: var(--accent);
+}
+
+.dd-road-diamond {
+  fill: var(--accent);
+  stroke: var(--panel-2);
+  stroke-width: 1.5;
+}
+
+.dd-road-axis {
+  font-size: 8.5px;
+}
+

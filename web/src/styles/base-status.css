@@ -1,0 +1,88 @@
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--statusbar-bg);
+  border-top: 1px solid var(--border);
+  font-size: calc(10.5px * var(--font-scale));
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.status-left,
+.status-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.status-left > span,
+.status-right > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sep {
+  width: 1px;
+  height: 10px;
+  background: var(--border-strong);
+  flex: none;
+}
+
+.status-adapter {
+  color: var(--muted);
+}
+
+.status-metric,
+.status-seal {
+  font-family: var(--mono);
+}
+
+.status-seal {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-size: calc(9.5px * var(--font-scale));
+  letter-spacing: 0.01em;
+}
+
+.status-seal.is-pass {
+  color: var(--green);
+  background: var(--seal-pass-bg);
+  border-color: var(--seal-pass-border);
+}
+
+.status-seal.is-fail {
+  color: var(--red);
+  background: var(--seal-fail-bg);
+  border-color: var(--seal-fail-border);
+}
+
+.status-seal.is-none {
+  color: var(--faint);
+  border-color: var(--border);
+}
+
+@media (max-width: 1200px) {
+  .harness-body {
+    grid-template-columns: 204px 340px minmax(0, 1fr);
+  }
+
+  .harness-body.rail-collapsed {
+    grid-template-columns: 52px 340px minmax(0, 1fr);
+  }
+
+  .brand-sub,
+  .dock-hint {
+    display: none;
+  }
+}

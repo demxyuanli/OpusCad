@@ -1,0 +1,18 @@
+[package]
+name = "harness-viz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+harness-cad = { path = "../harness-cad" }
+png = { workspace = true }
+rc3d-core = { path = "../../../rustcoin3d/crates/rc3d-core" }
+rc3d-engine = { path = "../../../rustcoin3d/crates/rc3d-engine" }
+rc3d-engine-api = { path = "../../../rustcoin3d/crates/rc3d-engine-api" }
+rc3d-scene = { path = "../../../rustcoin3d/crates/rc3d-scene" }
+rc3d-scene-api = { path = "../../../rustcoin3d/crates/rc3d-scene-api" }
+winit = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true }

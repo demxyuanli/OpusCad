@@ -1,0 +1,106 @@
+.composer {
+  margin: 0 12px 8px;
+  border-radius: var(--radius-panel);
+  border: 1px solid transparent;
+  background: var(--modal-bg);
+  box-shadow: 0 0 0 0.5px var(--border), var(--shadow-soft);
+  transition: box-shadow var(--duration) var(--ease);
+}
+
+@supports (corner-shape: superellipse(1.5)) {
+  .composer {
+    corner-shape: superellipse(1.5);
+  }
+}
+
+.composer:focus-within {
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.55), var(--shadow-soft);
+}
+
+.composer-input {
+  display: block;
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 12px 16px 4px;
+  color: var(--text);
+  font-size: calc(13px * var(--font-scale));
+  line-height: 1.55;
+}
+
+.composer-input::placeholder {
+  color: var(--faint);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px 10px 14px;
+}
+
+.composer-hints {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.composer-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0;
+  background: rgba(var(--tint-rgb), 0.06);
+  color: var(--faint);
+  font-size: calc(10px * var(--font-scale));
+  white-space: nowrap;
+}
+
+.send-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0;
+  display: grid;
+  place-items: center;
+  color: var(--on-accent);
+  background: var(--accent);
+  box-shadow: none;
+  transition: filter var(--duration-fast) ease, opacity var(--duration-fast) ease;
+}
+
+.send-button:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.send-button:disabled {
+  opacity: 0.4;
+}
+
+.agent-checkpoint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px 6px;
+  font-size: calc(10px * var(--font-scale));
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-foot {
+  padding: 0 16px 10px;
+  font-size: calc(10.5px * var(--font-scale));
+  color: var(--faint);
+  line-height: 1.45;
+}
+

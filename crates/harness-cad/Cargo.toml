@@ -1,0 +1,12 @@
+[package]
+name = "harness-cad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+occt-core = { path = "../../../dogs/crates/occt-core" }
+occt-exchange = { path = "../../../dogs/crates/occt-exchange" }
+occt-topo = { path = "../../../dogs/crates/occt-topo" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

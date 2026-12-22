@@ -1,0 +1,468 @@
+//! Session snapshot and timeline data returned to the Agent UI.
+
+use harness_ai::ToolCall;
+use serde::{Deserialize, Serialize};
+
+use crate::mode::AgentMode;
+
+const DEFAULT_TITLE: &str = "New session";
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct PendingPlan {
+    pub checkpoint: String,
+    pub plan_id: u64,
+    pub content: String,
+    #[serde(default)]
+    pub reasoning: String,
+    pub calls: Vec<ToolCall>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct CheckpointInfo {
+    pub id: String,
+    pub turn: u32,
+    pub label: String,
+    pub timeline_len: usize,
+    pub history_len: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PlanStep {
+    pub id: u32,
+    pub label: String,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct TimelineEntry {
+    pub id: u64,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub status: String,
+    pub meta: String,
+    pub tool: String,
+    pub args: String,
+    pub output: String,
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub approval_id: u64,
+    #[serde(default)]
+    pub risk: String,
+    #[serde(default)]
+    pub steps: Vec<PlanStep>,
+    #[serde(default)]
+    pub checkpoint: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolDescriptor {
+    pub name: String,
+    pub namespace: String,
+    pub description: String,
+    pub approval: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimeInfo {
+    pub agent: String,
+    pub planner: String,
+    pub kernel: String,
+    pub renderer: String,
+    pub sandbox: String,
+    pub sessions: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HarnessSnapshot {
+    pub session_id: String,
+    pub title: String,
+    pub prompt_count: u32,
+    #[serde(default)]
+    pub mode: AgentMode,
+    pub timeline: Vec<TimelineEntry>,
+    pub tools: Vec<ToolDescriptor>,
+    pub runtime: RuntimeInfo,
+    pub busy: bool,
+    #[serde(default)]
+    pub pending_plan: Option<PendingPlan>,
+    #[serde(default)]
+    pub checkpoints: Vec<CheckpointInfo>,
+    #[serde(default)]
+    pub last_capture: Option<String>,
+    #[serde(default)]
+    next_id: u64,
+}
+
+impl HarnessSnapshot {
+    pub fn new() -> Self {
+        let mut snapshot = Self {
+            session_id: "session-1".to_string(),
+            title: DEFAULT_TITLE.to_string(),
+            prompt_count: 0,
+            mode: AgentMode::Build,
+            timeline: Vec::new(),
+            tools: tool_descriptors(),
+            runtime: RuntimeInfo {
+                agent: "local-cad-agent".to_string(),
+                planner: "not configured".to_string(),
+                kernel: "dogs / OCCT Rust port".to_string(),
+                renderer: "rustcoin3d / wgpu 30".to_string(),
+                sandbox: "in-process kernel + sandboxed file exchange (approval)".to_string(),
+                sessions: "sandbox/sessions (disk)".to_string(),
+            },
+            busy: false,
+            pending_plan: None,
+            checkpoints: Vec::new(),
+            last_capture: None,
+            next_id: 1,
+        };
+        snapshot.push_entry(TimelineEntry {
+            kind: "assistant".to_string(),
+            title: "3DExplorer CAD Agent".to_string(),
+            body: "Ready. I run a configurable model-provider agent loop with streaming tool calls and four work modes: Ask (read-only), Plan (confirm before writes), Build (default), and Inspect (measure and view). Configure an OpenAI-compatible endpoint in Provider settings, or use the local fallback, then describe a CAD model or viewport command.".to_string(),
+            status: "info".to_string(),
+            meta: "agent harness".to_string(),
+            ..Default::default()
+        });
+        snapshot
+    }
+
+    /// Repair derived state after loading a persisted snapshot.
+    pub fn normalize(&mut self) {
+        let max_id = self.timeline.iter().map(|entry| entry.id).max().unwrap_or(0);
+        if self.next_id <= max_id {
+            self.next_id = max_id + 1;
+        }
+        self.busy = false;
+        if let Some(plan) = self.pending_plan.take() {
+            for entry in &mut self.timeline {
+                if entry.kind == "plan" && entry.status == "pending" {
+                    entry.status = "error".to_string();
+                    entry.body = format!(
+                        "Plan from checkpoint {} was pending when saved; resend the request.",
+                        plan.checkpoint
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn last_plan_summary(&self) -> String {
+        let Some(entry) = self
+            .timeline
+            .iter()
+            .rev()
+            .find(|item| item.kind == "plan")
+        else {
+            return String::new();
+        };
+        let steps: Vec<String> = entry
+            .steps
+            .iter()
+            .map(|step| format!("{} [{}]", step.label, step.status))
+            .collect();
+        let status = if entry.status == "pending" {
+            "awaiting user confirmation".to_string()
+        } else {
+            entry.status.clone()
+        };
+        if steps.is_empty() {
+            status
+        } else {
+            format!("{status}: {}", steps.join("; "))
+        }
+    }
+
+    pub fn push_entry(&mut self, mut entry: TimelineEntry) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        entry.id = id;
+        self.timeline.push(entry);
+        id
+    }
+
+    pub fn update_entry<F>(&mut self, id: u64, update: F)
+    where
+        F: FnOnce(&mut TimelineEntry),
+    {
+        if let Some(entry) = self.timeline.iter_mut().find(|item| item.id == id) {
+            update(entry);
+        }
+    }
+
+    pub fn remove_entry(&mut self, id: u64) {
+        self.timeline.retain(|item| item.id != id);
+    }
+
+    pub fn update_plan(&mut self, plan_id: u64, steps: Vec<PlanStep>) {
+        if let Some(entry) = self.timeline.iter_mut().find(|item| item.id == plan_id) {
+            entry.status = if steps.iter().any(|step| step.status == "error") {
+                "error".to_string()
+            } else if steps
+                .iter()
+                .any(|step| step.status == "running" || step.status == "pending")
+            {
+                "running".to_string()
+            } else {
+                "done".to_string()
+            };
+            entry.steps = steps;
+        }
+    }
+
+    pub fn set_planner(&mut self, label: &str) {
+        self.runtime.planner = label.to_string();
+    }
+
+    pub fn set_title_from_prompt(&mut self, prompt: &str) {
+        if self.title != DEFAULT_TITLE {
+            return;
+        }
+        let compact = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut title: String = compact.chars().take(42).collect();
+        if compact.chars().count() > 42 {
+            title.push_str("...");
+        }
+        if !title.is_empty() {
+            self.title = title;
+        }
+    }
+
+    pub fn upsert_checkpoint(&mut self, info: CheckpointInfo) {
+        if let Some(existing) = self
+            .checkpoints
+            .iter_mut()
+            .find(|item| item.id == info.id)
+        {
+            *existing = info;
+        } else {
+            self.checkpoints.push(info);
+        }
+    }
+
+    pub fn find_checkpoint(&self, id: &str) -> Option<CheckpointInfo> {
+        self.checkpoints
+            .iter()
+            .find(|item| item.id.eq_ignore_ascii_case(id))
+            .cloned()
+    }
+
+    /// Roll back timeline, checkpoint list, and prompt counter to a named checkpoint.
+    pub fn rewind_to_checkpoint(&mut self, id: &str) -> Result<CheckpointInfo, String> {
+        let checkpoint = self
+            .find_checkpoint(id)
+            .ok_or_else(|| format!("checkpoint '{id}' was not found"))?;
+        let keep_len = checkpoint.timeline_len.min(self.timeline.len());
+        self.timeline.truncate(keep_len);
+        self.checkpoints
+            .retain(|item| item.turn <= checkpoint.turn);
+        self.prompt_count = checkpoint.turn.saturating_sub(1);
+        self.pending_plan = None;
+        self.busy = false;
+        Ok(checkpoint)
+    }
+}
+
+impl Default for HarnessSnapshot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn tool_descriptors() -> Vec<ToolDescriptor> {
+    let tool = |name: &str, namespace: &str, description: &str, approval: &str| ToolDescriptor {
+        name: name.to_string(),
+        namespace: namespace.to_string(),
+        description: description.to_string(),
+        approval: approval.to_string(),
+    };
+    vec![
+        tool(
+            "geometry.build_box",
+            "geometry",
+            "Create an axis-aligned B-Rep box with BRepPrimBox.",
+            "auto",
+        ),
+        tool(
+            "geometry.build_cylinder",
+            "geometry",
+            "Create a B-Rep cylinder with BRepPrimCylinder.",
+            "auto",
+        ),
+        tool(
+            "geometry.build_sphere",
+            "geometry",
+            "Create a B-Rep sphere with BRepPrimSphere.",
+            "auto",
+        ),
+        tool(
+            "geometry.build_cone",
+            "geometry",
+            "Create a B-Rep cone or frustum with BRepPrimCone.",
+            "auto",
+        ),
+        tool(
+            "geometry.build_torus",
+            "geometry",
+            "Create a B-Rep torus with BRepPrimTorus.",
+            "auto",
+        ),
+        tool(
+            "geometry.build_plate_hole",
+            "geometry",
+            "Cut a cylindrical through hole from a plate using a boolean cut.",
+            "auto",
+        ),
+        tool(
+            "viewport.set_display_mode",
+            "viewport",
+            "Switch the rustcoin3d renderer display mode.",
+            "auto",
+        ),
+        tool(
+            "viewport.reset_camera",
+            "viewport",
+            "Re-frame the active model in the rustcoin3d viewport.",
+            "auto",
+        ),
+        tool(
+            "viewport.load_example",
+            "viewport",
+            "Load a bundled rustcoin3d example scene.",
+            "auto",
+        ),
+        tool(
+            "geometry.boolean",
+            "geometry",
+            "Apply a B-Rep boolean cut, fuse, or common with a positioned primitive operand.",
+            "auto",
+        ),
+        tool(
+            "geometry.transform",
+            "geometry",
+            "Translate and rotate the active B-Rep model.",
+            "auto",
+        ),
+        tool(
+            "file.export",
+            "file",
+            "Export the active model to STEP, STL, OBJ, or BREP inside the sandbox exports directory.",
+            "confirm",
+        ),
+        tool(
+            "file.import",
+            "file",
+            "Import a STEP or BREP model from the sandbox directory.",
+            "confirm",
+        ),
+        tool(
+            "document.history",
+            "document",
+            "List the active CAD document feature history and undo/redo availability.",
+            "auto",
+        ),
+        tool(
+            "document.undo",
+            "document",
+            "Undo the last CAD document change and restore the previous model.",
+            "auto",
+        ),
+        tool(
+            "document.redo",
+            "document",
+            "Redo the most recently undone CAD document change.",
+            "auto",
+        ),
+        tool(
+            "feature.edit",
+            "feature",
+            "Edit one feature in the CAD document history and replay the feature chain.",
+            "auto",
+        ),
+        tool(
+            "project.save",
+            "project",
+            "Save the active CAD document feature history as a project file inside the sandbox projects directory.",
+            "confirm",
+        ),
+        tool(
+            "project.load",
+            "project",
+            "Load a saved CAD project from the sandbox projects directory and replay its feature history.",
+            "confirm",
+        ),
+        tool(
+            "geometry.fillet",
+            "geometry",
+            "Round selected edges of the active model with a constant radius.",
+            "auto",
+        ),
+        tool(
+            "geometry.chamfer",
+            "geometry",
+            "Bevel selected edges of the active model with a constant distance.",
+            "auto",
+        ),
+        tool(
+            "geometry.shell",
+            "geometry",
+            "Hollow the active solid with a wall thickness and opening faces.",
+            "auto",
+        ),
+        tool(
+            "geometry.build_wedge",
+            "geometry",
+            "Create a right-angular wedge primitive as the first feature.",
+            "auto",
+        ),
+        tool(
+            "geometry.pattern",
+            "geometry",
+            "Create a fused linear or circular pattern of the active model.",
+            "auto",
+        ),
+        tool(
+            "geometry.mirror",
+            "geometry",
+            "Mirror the active model across an origin plane.",
+            "auto",
+        ),
+        tool(
+            "geometry.sweep",
+            "geometry",
+            "Sweep transformed copies of the active model and fuse them.",
+            "auto",
+        ),
+        tool(
+            "query.measure",
+            "query",
+            "Measure volume, surface area, centroid, and bounding box of the active model.",
+            "auto",
+        ),
+        tool(
+            "query.topology",
+            "query",
+            "List face and edge indices with lengths and boundary counts for the active model.",
+            "auto",
+        ),
+        tool(
+            "query.section",
+            "query",
+            "Slice the active model with an axis-aligned plane and report section edges and length.",
+            "auto",
+        ),
+        tool(
+            "viewport.set_standard_view",
+            "viewport",
+            "Switch the viewport camera to a standard view preset.",
+            "auto",
+        ),
+        tool(
+            "viewport.capture",
+            "viewport",
+            "Capture the rustcoin3d viewport to a PNG image for visual inspection.",
+            "auto",
+        ),
+    ]
+}

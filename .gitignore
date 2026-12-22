@@ -1,0 +1,21 @@
+# Rust build outputs
+/target/
+**/target/
+**/*.rs.bk
+
+# Frontend dependencies and build outputs
+/web/node_modules/
+/web/dist/
+/web/cache/
+
+# Runtime / shader pipeline caches
+/cache/
+**/pipeline_cache.bin
+
+# Tauri generated schemas
+/apps/desktop/gen/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

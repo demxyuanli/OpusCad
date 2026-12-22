@@ -1,0 +1,456 @@
+export type CadStatus = {
+  active: boolean;
+  kind: string;
+  title: string;
+  source: string;
+  shape: string;
+  volume: number;
+  surface_area: number;
+  bbox: string;
+  topology: string;
+  mesh: string;
+  deflection: number;
+  width: number;
+  depth: number;
+  height: number;
+  radius: number;
+  top_radius: number;
+  major_radius: number;
+  minor_radius: number;
+  hole_radius: number;
+  error: string | null;
+};
+
+export type CadSpecDetail = {
+  kind: string;
+  width: number;
+  depth: number;
+  height: number;
+  radius: number;
+  top_radius: number;
+  major_radius: number;
+  minor_radius: number;
+  hole_radius: number;
+  deflection: number;
+};
+
+export type BooleanOperandDetail = {
+  spec: CadSpecDetail;
+  translate: [number, number, number];
+  rotate_deg: [number, number, number];
+};
+
+export type MirrorPlaneName = "xy" | "yz" | "zx";
+
+export type FeatureDetail =
+  | { op: "primitive"; spec: CadSpecDetail }
+  | { op: "boolean"; operation: string; operand: BooleanOperandDetail }
+  | {
+      op: "transform";
+      translate: [number, number, number];
+      rotate_deg: [number, number, number];
+    }
+  | { op: "fillet"; radius: number; edges: number[] }
+  | { op: "chamfer"; distance: number; edges: number[] }
+  | { op: "shell"; thickness: number; opening_faces: number[] }
+  | { op: "wedge"; dx: number; dy: number; dz: number; ltx: number }
+  | {
+      op: "pattern";
+      count: number;
+      translate: [number, number, number];
+      rotate_deg: [number, number, number];
+    }
+  | { op: "mirror"; plane: MirrorPlaneName; keep_original: boolean }
+  | {
+      op: "sweep";
+      steps: number;
+      translate: [number, number, number];
+      rotate_deg: [number, number, number];
+    }
+  | {
+      op: "import";
+      label: string;
+      source: string;
+      kind: string;
+      title: string;
+      path?: string | null;
+      format?: string | null;
+    };
+
+export type HistoryFeature = {
+  index: number;
+  id: string;
+  name?: string | null;
+  kind: string;
+  label: string;
+  editable: boolean;
+  detail?: FeatureDetail | null;
+};
+
+export type DocumentHistory = {
+  can_undo: boolean;
+  can_redo: boolean;
+  features: HistoryFeature[];
+};
+
+export type FeatureCheck = {
+  name: string;
+  passed: boolean;
+  detail: string;
+};
+
+export type VerificationReport = {
+  passed: boolean;
+  checks: FeatureCheck[];
+};
+
+export type FeatureEditInput = {
+  name?: string;
+  operation?: string;
+  operand_kind?: string;
+  width?: number;
+  depth?: number;
+  height?: number;
+  radius?: number;
+  top_radius?: number;
+  major_radius?: number;
+  minor_radius?: number;
+  hole_radius?: number;
+  translate?: [number, number, number];
+  rotate_deg?: [number, number, number];
+  edges?: number[];
+  distance?: number;
+  thickness?: number;
+  opening_faces?: number[];
+  count?: number;
+  steps?: number;
+  ltx?: number;
+  keep_original?: boolean;
+  plane?: MirrorPlaneName;
+};
+
+export type FeatureEditResponse = {
+  edited_feature: number;
+  shape: string;
+  volume: number;
+  surface_area: number;
+  verification: VerificationReport;
+  history: DocumentHistory;
+  workspace: DocumentWorkspace;
+};
+
+export type DocumentTabInfo = {
+  id: number;
+  title: string;
+  active: boolean;
+  has_document: boolean;
+  feature_count: number;
+  can_undo: boolean;
+  can_redo: boolean;
+};
+
+export type DocumentWorkspace = {
+  active_id: number;
+  tabs: DocumentTabInfo[];
+};
+
+export type ViewportStatus = {
+  running: boolean;
+  frame_count: number;
+  width: number;
+  height: number;
+  triangles: number;
+  adapter: string;
+  renderer: string;
+  scene: string;
+  scene_title: string;
+  scene_source: string;
+  display_mode: string;
+  selection: string;
+  cad: CadStatus;
+  history: DocumentHistory;
+  workspace: DocumentWorkspace;
+  error: string | null;
+};
+
+export type RectInput = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  visible: boolean;
+  scale: number;
+};
+
+export type PlanStep = {
+  id: number;
+  label: string;
+  status: string;
+};
+
+export type TimelineEntry = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  status: string;
+  meta: string;
+  tool: string;
+  args: string;
+  output: string;
+  duration_ms: number;
+  approval_id: number;
+  risk: string;
+  steps: PlanStep[];
+  checkpoint: string;
+};
+
+export type SandboxFile = {
+  name: string;
+  relative_path: string;
+  size: number;
+  modified_ms: number;
+};
+
+export type SandboxListing = {
+  root: string;
+  exports: SandboxFile[];
+  imports: SandboxFile[];
+  projects: SandboxFile[];
+};
+
+export type ToolDescriptor = {
+  name: string;
+  namespace: string;
+  description: string;
+  approval: string;
+};
+
+export type RuntimeInfo = {
+  agent: string;
+  planner: string;
+  kernel: string;
+  renderer: string;
+  sandbox: string;
+  sessions: string;
+};
+
+export type AgentMode = "ask" | "plan" | "build" | "inspect";
+
+export type PendingPlan = {
+  checkpoint: string;
+  plan_id: number;
+  content: string;
+  reasoning: string;
+  calls: { id: string; name: string; arguments: string; index: number }[];
+};
+
+export type CheckpointInfo = {
+  id: string;
+  turn: number;
+  label: string;
+  timeline_len: number;
+  history_len: number;
+};
+
+export type HarnessSnapshot = {
+  session_id: string;
+  title: string;
+  prompt_count: number;
+  mode: AgentMode;
+  timeline: TimelineEntry[];
+  tools: ToolDescriptor[];
+  runtime: RuntimeInfo;
+  busy: boolean;
+  pending_plan: PendingPlan | null;
+  checkpoints: CheckpointInfo[];
+  last_capture: string | null;
+};
+
+export type PublicProviderConfig = {
+  mode: string;
+  base_url: string;
+  model: string;
+  temperature: number;
+  max_tokens: number;
+  timeout_secs: number;
+  max_iterations: number;
+  confirm_risky_tools: boolean;
+  api_key_set: boolean;
+  api_key_hint: string;
+  endpoint: string;
+  label: string;
+};
+
+export type ProviderConfigInput = {
+  mode: string;
+  base_url: string;
+  model: string;
+  api_key: string | null;
+  clear_api_key: boolean;
+  temperature: number;
+  max_tokens: number;
+  timeout_secs: number;
+  max_iterations: number;
+  confirm_risky_tools: boolean;
+};
+
+export type ProviderProbe = {
+  ok: boolean;
+  endpoint: string;
+  model: string;
+  latency_ms: number;
+  message: string;
+};
+
+export type HarnessEventPayload = {
+  seq: number;
+  snapshot: HarnessSnapshot;
+};
+
+export type ConversationExport = {
+  file: string;
+  relative_path: string;
+  path: string;
+  bytes: number;
+  listing: SandboxListing;
+};
+
+export type SessionSummary = {
+  id: string;
+  title: string;
+  mode: string;
+  prompt_count: number;
+  timeline_len: number;
+  message_count: number;
+  updated_ms: number;
+};
+
+export type SessionHistory = {
+  active_title: string;
+  active_mode: string;
+  active_prompt_count: number;
+  active_timeline_len: number;
+  archived: SessionSummary[];
+  directory: string;
+};
+
+export type ScenarioResult = {
+  id: string;
+  title: string;
+  passed: boolean;
+  verification_passed: boolean;
+  recovery: boolean;
+  recovered: boolean;
+  tool_calls: number;
+  tool_failures: number;
+  feature_count: number;
+  final_shape: string;
+  final_volume: number;
+  error: string | null;
+};
+
+export type BenchmarkReport = {
+  format: string;
+  version: number;
+  total: number;
+  passed: number;
+  failed: number;
+  verification_pass_rate: number;
+  recovery_total: number;
+  recovery_passed: number;
+  recovery_rate: number;
+  total_tool_calls: number;
+  avg_tool_calls: number;
+  total_tool_failures: number;
+  scenarios: ScenarioResult[];
+};
+
+export type SceneOption = {
+  id: string;
+  title: string;
+  source: string;
+  prompt: string;
+};
+
+export type DisplayModeOption = {
+  id: string;
+  label: string;
+};
+
+export const SCENES: SceneOption[] = [
+  {
+    id: "pbr_showcase",
+    title: "PBR Sphere Grid",
+    source: "examples/pbr_scene.rs",
+    prompt: "Show the PBR sphere showcase",
+  },
+  {
+    id: "rotating_cube",
+    title: "Rotating Cube",
+    source: "examples/rotating_cube.rs",
+    prompt: "Show the rotating cube example",
+  },
+  {
+    id: "hello_scene",
+    title: "Hello Scene",
+    source: "examples/hello_scene.rs",
+    prompt: "Show the hello scene example",
+  },
+];
+
+export const DISPLAY_MODES: DisplayModeOption[] = [
+  { id: "shaded_with_edges", label: "Shaded + Edges" },
+  { id: "shaded", label: "Shaded" },
+  { id: "wireframe", label: "Wireframe" },
+  { id: "hidden_line", label: "Hidden Line" },
+  { id: "flat", label: "Flat" },
+  { id: "flat_with_edge", label: "Flat + Edges" },
+];
+
+export const EMPTY_STATUS: ViewportStatus = {
+  running: false,
+  frame_count: 0,
+  width: 0,
+  height: 0,
+  triangles: 0,
+  adapter: "",
+  renderer: "rustcoin3d",
+  scene: "pbr_showcase",
+  scene_title: "PBR Sphere Grid",
+  scene_source: "examples/pbr_scene.rs",
+  display_mode: "shaded_with_edges",
+  selection: "",
+  cad: {
+    active: false,
+    kind: "",
+    title: "",
+    source: "",
+    shape: "",
+    volume: 0,
+    surface_area: 0,
+    bbox: "",
+    topology: "",
+    mesh: "",
+    deflection: 0,
+    width: 0,
+    depth: 0,
+    height: 0,
+    radius: 0,
+    top_radius: 0,
+    major_radius: 0,
+    minor_radius: 0,
+    hole_radius: 0,
+    error: null,
+  },
+  history: {
+    can_undo: false,
+    can_redo: false,
+    features: [],
+  },
+  workspace: {
+    active_id: 0,
+    tabs: [],
+  },
+  error: null,
+};

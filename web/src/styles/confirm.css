@@ -1,0 +1,25 @@
+.inline-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(var(--red-rgb), 0.32);
+  background: var(--red-soft);
+}
+
+.inline-confirm-text {
+  min-width: 0;
+  color: var(--text);
+  font-size: calc(11.5px * var(--font-scale));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.inline-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}

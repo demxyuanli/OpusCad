@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/harness-ai",
+    "crates/harness-agent",
+    "crates/harness-cad",
+    "crates/harness-eval",
+    "crates/harness-plugin",
+    "crates/harness-viz",
+    "apps/desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+base64 = "0.22"
+png = "0.18"
+raw-window-handle = "0.6"
+winit = "0.30"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_WindowsAndMessaging",
+] }

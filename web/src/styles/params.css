@@ -1,0 +1,324 @@
+.params-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.params-right {
+  min-width: 0;
+}
+
+.params-divider {
+  height: 1px;
+  margin: 10px 0 8px;
+  background: var(--border);
+}
+
+.feature-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.feature-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text-soft);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 110ms ease, background 110ms ease;
+}
+
+.feature-tree-row:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+
+.feature-tree-row.active {
+  border-color: rgba(var(--accent-rgb), 0.65);
+  background: var(--accent-soft);
+}
+
+.feature-tree-index {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--mono);
+  font-size: calc(9.5px * var(--font-scale));
+  color: var(--muted);
+}
+
+.feature-tree-row.active .feature-tree-index {
+  color: var(--accent-ink-strong);
+  border-color: rgba(var(--accent-rgb), 0.65);
+}
+
+.feature-tree-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.feature-tree-label {
+  font-family: var(--mono);
+  font-size: calc(10.5px * var(--font-scale));
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feature-tree-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.feature-tree-kind {
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: calc(8.5px * var(--font-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+.feature-tree-state {
+  font-family: var(--mono);
+  font-size: calc(8.5px * var(--font-scale));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.feature-tree-state.editable {
+  color: var(--green);
+}
+
+.feature-tree-state.locked {
+  color: var(--faint);
+}
+
+.feature-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.feature-editor-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.feature-editor-head .mini-title {
+  margin-bottom: 0;
+}
+
+.feature-kind-tag {
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: rgba(var(--tint-rgb), 0.03);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: calc(8.5px * var(--font-scale));
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.feature-editor-label {
+  font-family: var(--mono);
+  font-size: calc(10.5px * var(--font-scale));
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feature-edit-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.param-select {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--viewport-bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: calc(11px * var(--font-scale));
+  outline: none;
+}
+
+.param-select:focus {
+  border-color: var(--accent);
+}
+
+.feature-vectors {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.feature-vector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.feature-vector-label {
+  flex: none;
+  width: 108px;
+  font-size: calc(10px * var(--font-scale));
+  color: var(--faint);
+}
+
+.feature-vector-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.feature-axis {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: calc(9px * var(--font-scale));
+  color: var(--faint);
+}
+
+.feature-axis input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--viewport-bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: calc(10.5px * var(--font-scale));
+  outline: none;
+}
+
+.feature-axis input:focus {
+  border-color: var(--accent);
+}
+
+.feature-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.feature-edit-hint {
+  font-size: calc(10px * var(--font-scale));
+  color: var(--faint);
+}
+
+.edit-verification {
+  margin-top: 9px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+
+.edit-verification.pass {
+  border-color: var(--seal-pass-border);
+  background: linear-gradient(135deg, var(--seal-pass-bg), var(--input-bg));
+}
+
+.edit-verification.fail {
+  border-color: var(--seal-fail-border);
+  background: linear-gradient(135deg, var(--seal-fail-bg), var(--input-bg));
+}
+
+.edit-verification-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.edit-verification-title {
+  font-size: calc(10.5px * var(--font-scale));
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.edit-verification-shape {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: calc(10px * var(--font-scale));
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.edit-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.params-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px 10px;
+}
+
+.param-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: calc(10px * var(--font-scale));
+  color: var(--faint);
+}
+
+.param-field input {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--viewport-bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: calc(11px * var(--font-scale));
+  outline: none;
+}
+
+.param-field input:focus {
+  border-color: var(--accent);
+}
