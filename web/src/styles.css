@@ -2,6 +2,7 @@
 @import "./styles/base-shell.css";
 @import "./styles/base-status.css";
 @import "./styles/agent.css";
+@import "./styles/agent-tools.css";
 @import "./styles/agent-composer.css";
 @import "./styles/agent-actions.css";
 @import "./styles/approval.css";
