@@ -27,6 +27,7 @@ type AppDialogsProps = {
   onArchiveHistory: () => void;
   onRestoreHistory: (id: string) => void;
   onDeleteHistory: (id: string) => void;
+  onDeleteActiveHistory: () => void;
   onClearHistory: () => void;
 };
 
@@ -52,6 +53,7 @@ export default function AppDialogs({
   onArchiveHistory,
   onRestoreHistory,
   onDeleteHistory,
+  onDeleteActiveHistory,
   onClearHistory,
 }: AppDialogsProps) {
   return (
@@ -82,6 +84,7 @@ export default function AppDialogs({
           onArchive={onArchiveHistory}
           onRestore={onRestoreHistory}
           onDelete={onDeleteHistory}
+          onDeleteActive={onDeleteActiveHistory}
           onClear={onClearHistory}
         />
       ) : null}

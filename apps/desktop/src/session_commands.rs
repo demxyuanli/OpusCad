@@ -180,6 +180,31 @@ pub fn restore_archived_session(
 }
 
 #[tauri::command]
+pub fn delete_active_session(
+    app: AppHandle,
+    agent: State<'_, AgentState>,
+) -> Result<HarnessSnapshot, String> {
+    ensure_idle(&agent, "delete the current session")?;
+    let planner = agent
+        .config
+        .lock()
+        .map_err(|_| "provider config lock poisoned".to_string())?
+        .provider_label();
+    harness_agent::persistence::delete_session(&session_dir(&app))?;
+    {
+        let mut messages = agent
+            .messages
+            .lock()
+            .map_err(|_| "agent messages lock poisoned".to_string())?;
+        messages.clear();
+    }
+    let mut fresh = HarnessSnapshot::new();
+    fresh.set_planner(&planner);
+    publish(&app, &agent.snapshot, &agent.seq, &fresh);
+    Ok(fresh)
+}
+
+#[tauri::command]
 pub fn delete_archived_session(
     app: AppHandle,
     agent: State<'_, AgentState>,

@@ -14,11 +14,13 @@ type SessionHistoryDialogProps = {
   onArchive: () => void;
   onRestore: (id: string) => void;
   onDelete: (id: string) => void;
+  onDeleteActive: () => void;
   onClear: () => void;
 };
 
 type PendingConfirm =
   | { kind: "delete"; id: string; message: string }
+  | { kind: "deleteActive"; message: string }
   | { kind: "clear"; message: string };
 
 function formatTime(ms: number, locale: string): string {
@@ -44,6 +46,7 @@ export default function SessionHistoryDialog({
   onArchive,
   onRestore,
   onDelete,
+  onDeleteActive,
   onClear,
 }: SessionHistoryDialogProps) {
   const { t, locale } = useI18n();
@@ -69,10 +72,17 @@ export default function SessionHistoryDialog({
       if (!archived.some((item) => item.id === pendingConfirm.id)) {
         cancelConfirm();
       }
-    } else if (archived.length === 0) {
+    } else if (pendingConfirm.kind === "clear") {
+      if (archived.length === 0) {
+        cancelConfirm();
+      }
+    } else if (
+      !history ||
+      (history.active_prompt_count === 0 && history.active_timeline_len === 0)
+    ) {
       cancelConfirm();
     }
-  }, [archived, cancelConfirm, pendingConfirm]);
+  }, [archived, cancelConfirm, history, pendingConfirm]);
 
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -102,6 +112,19 @@ export default function SessionHistoryDialog({
     });
   };
 
+  const activeHasContent =
+    (history?.active_prompt_count ?? 0) > 0 || (history?.active_timeline_len ?? 0) > 0;
+
+  const requestDeleteActive = () => {
+    if (busy || sending || !activeHasContent) {
+      return;
+    }
+    requestConfirm({
+      kind: "deleteActive",
+      message: t("session.confirmDeleteActive"),
+    });
+  };
+
   const requestClear = () => {
     if (busy || sending || archived.length === 0) {
       return;
@@ -120,6 +143,8 @@ export default function SessionHistoryDialog({
     }
     if (pending.kind === "delete") {
       onDelete(pending.id);
+    } else if (pending.kind === "deleteActive") {
+      onDeleteActive();
     } else {
       onClear();
     }
@@ -177,6 +202,14 @@ export default function SessionHistoryDialog({
               disabled={busy || sending || !history || history.active_prompt_count === 0}
             >
               {busy ? t("session.archiving") : t("session.archiveCurrent")}
+            </button>
+            <button
+              type="button"
+              className="preset-chip session-danger session-delete-active-button"
+              onClick={requestDeleteActive}
+              disabled={busy || sending || !activeHasContent}
+            >
+              {t("session.deleteActive")}
             </button>
           </div>
         </div>
@@ -242,7 +275,7 @@ export default function SessionHistoryDialog({
             message={pendingConfirm.message}
             cancelLabel={t("confirm.cancel")}
             confirmLabel={
-              pendingConfirm.kind === "delete" ? t("confirm.delete") : t("confirm.clear")
+              pendingConfirm.kind === "clear" ? t("confirm.clear") : t("confirm.delete")
             }
             disabled={busy || sending}
             onCancel={cancelConfirm}

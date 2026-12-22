@@ -100,3 +100,14 @@ pub fn read_session_file(path: &Path) -> Result<(HarnessSnapshot, Vec<ChatMessag
 pub fn session_file_exists(dir: &Path) -> bool {
     session_file_path(dir).is_file()
 }
+
+/// Remove the active session file if present.
+pub fn delete_session(dir: &Path) -> Result<bool, String> {
+    let path = session_file_path(dir);
+    if !path.is_file() {
+        return Ok(false);
+    }
+    fs::remove_file(&path)
+        .map_err(|err| format!("failed to delete session file '{}': {err}", path.display()))?;
+    Ok(true)
+}

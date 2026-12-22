@@ -97,6 +97,10 @@ export function newSession(): Promise<HarnessSnapshot> {
   return invoke<HarnessSnapshot>("new_session");
 }
 
+export function deleteActiveSession(): Promise<HarnessSnapshot> {
+  return invoke<HarnessSnapshot>("delete_active_session");
+}
+
 export function setAgentMode(mode: string): Promise<HarnessSnapshot> {
   return invoke<HarnessSnapshot>("set_agent_mode", { mode });
 }

@@ -111,6 +111,7 @@ fn main() {
             session_commands::list_session_history,
             session_commands::archive_current_session,
             session_commands::restore_archived_session,
+            session_commands::delete_active_session,
             session_commands::delete_archived_session,
             session_commands::clear_archived_sessions,
             sandbox::list_sandbox_files,

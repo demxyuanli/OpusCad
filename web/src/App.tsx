@@ -92,6 +92,7 @@ function App() {
     archive: handleArchiveSession,
     restore: handleRestoreArchivedSession,
     remove: handleDeleteArchivedSession,
+    removeActive: handleDeleteActiveSession,
     clear: handleClearArchivedSessions,
   } = useSessionHistory({
     applySnapshot,
@@ -649,6 +650,7 @@ function App() {
         onArchiveHistory={handleArchiveSession}
         onRestoreHistory={handleRestoreArchivedSession}
         onDeleteHistory={handleDeleteArchivedSession}
+        onDeleteActiveHistory={handleDeleteActiveSession}
         onClearHistory={handleClearArchivedSessions}
       />
     </div>

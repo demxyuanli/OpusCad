@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import {
   archiveCurrentSession,
   clearArchivedSessions,
+  deleteActiveSession,
   deleteArchivedSession,
   listSessionHistory,
   restoreArchivedSession,
@@ -147,6 +148,29 @@ export function useSessionHistory({
       .finally(() => setHistoryBusy(false));
   }, [historyBusy, onError, onNotice, sendingRef, sessionHistory, t]);
 
+  const removeActive = useCallback(() => {
+    if (sendingRef.current || historyBusy) {
+      return;
+    }
+    setHistoryBusy(true);
+    onError("");
+    onNotice("");
+    deleteActiveSession()
+      .then((next) => {
+        applySnapshot(next);
+        onRestored?.();
+        onNotice(t("session.activeDeletedNotice"));
+        listSessionHistory()
+          .then((refreshed) => setSessionHistory(refreshed))
+          .catch((error) => console.error("list_session_history failed", error));
+      })
+      .catch((error) => {
+        onError(String(error));
+        console.error("delete_active_session failed", error);
+      })
+      .finally(() => setHistoryBusy(false));
+  }, [applySnapshot, historyBusy, onError, onNotice, onRestored, sendingRef, t]);
+
   return {
     historyOpen,
     close,
@@ -158,6 +182,7 @@ export function useSessionHistory({
     archive,
     restore,
     remove,
+    removeActive,
     clear,
   };
 }
