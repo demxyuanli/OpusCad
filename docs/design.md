@@ -107,7 +107,7 @@ graph TD
 │       └── src/{lib,viewport,platform,scenes,cad,display}.rs
 ├── apps/desktop/                   Tauri v2 桌面宿主
 │   ├── tauri.conf.json
-│   └── src/{main,document,viewport_tools,agent_host,eval_host,sandbox,platform}.rs (+ agent_host/{provider,jobs,export}.rs, viewport_tools/{checkpoint,state}.rs)
+│   └── src/{main,document,viewport_tools,agent_host,eval_host,sandbox,platform}.rs (+ document/store.rs, agent_host/{provider,jobs,export}.rs, viewport_tools/{checkpoint,state}.rs)
 └── web/                            React + TypeScript 前端
     ├── package.json / vite.config.ts / index.html / tsconfig*.json
     └── src/
@@ -497,7 +497,7 @@ CadDocument {
 
 ### 8.3 多标签文档存储与恢复（`document.rs`）
 
-- `DocumentState { inner: Mutex<Workspace> }`，`Workspace { tabs: Vec<TabSlot>, active: usize, next_id: u64 }`；`TabSlot { id, title, current: Option<CadDocument>, undo: Vec<CadDocument>, redo: Vec<CadDocument> }`；`MAX_UNDO_DEPTH = 64`。初始标签 id=1、标题 `Document 1`，后续标签默认标题 `Document {id}`，首次提交后取最新特征标签作为标题；加载/保存工程后标题更新为工程文件名（不含扩展名）。
+- `DocumentState { inner: Mutex<Workspace> }`，`Workspace { tabs: Vec<TabSlot>, active: usize, next_id: u64 }`；`TabSlot { id, title, current: Option<CadDocument>, undo: Vec<CadDocument>, redo: Vec<CadDocument> }`；`MAX_UNDO_DEPTH = 64`。标签存储结构、工作区文件编解码与检查点恢复（`restore_workspace` / `parse_workspace` / `saved_from` / `restore_latest_checkpoint` / `write_workspace_file`）位于子模块 `apps/desktop/src/document/store.rs`（282 行），`document.rs` 保留公开 `DocumentState` API（412 行）。初始标签 id=1、标题 `Document 1`，后续标签默认标题 `Document {id}`，首次提交后取最新特征标签作为标题；加载/保存工程后标题更新为工程文件名（不含扩展名）。
 - `DocumentWorkspace { active_id, tabs: Vec<DocumentTabInfo> }` 与 `DocumentTabInfo { id, title, active, has_document, feature_count, can_undo, can_redo }` 为序列化工作区视图，`get_viewport_status` 每 300 ms 带回前端。
 - `create_tab()`：分配递增 id、追加空标签并设为活动。
 - `activate_tab(id)`：定位标签、切换活动索引并返回该标签当前文档 `Option<CadDocument>`；主命令据此呈现或清除视口。
@@ -948,4 +948,5 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 - 桌面 Agent 宿主拆分与 README：`apps/desktop/src/agent_host.rs`（690 行）将提供方配置读写与 `build_provider` 迁入 `agent_host/provider.rs`（51 行）、后台 Agent 线程 `AgentJob` / `spawn_agent_job` 迁入 `agent_host/jobs.rs`（121 行）、对话 Markdown 导出 `ConversationExport` 与写文件逻辑迁入 `agent_host/export.rs`（51 行），`agent_host.rs` 降至 514 行并保持 Tauri 命令签名与行为不变；新增根目录 `README.md` 汇总架构、环境要求、快速开始、模型配置、模式与提示示例、沙箱目录、插件 manifest、评测与开发约定；`cargo check --workspace` 通过。
 - 视口工具执行器拆分：`apps/desktop/src/viewport_tools.rs`（689 行）将检查点文件读写（`CheckpointFile` / `checkpoint_path` / `persist_checkpoint` / `load_checkpoint`）迁入 `viewport_tools/checkpoint.rs`（79 行）、`state_summary` 格式化迁入 `viewport_tools/state.rs`（100 行），`viewport_tools.rs` 降至 529 行并保持 `ToolExecutor` 签名与行为不变；`cargo check --workspace` 通过。
 - 视口渲染线程拆分：`crates/harness-viz/src/viewport/render.rs`（686 行）将标准视图映射 `view_preset`、场景/CAD 状态同步 `sync_scene_status` / `sync_cad_status`、窗口矩形应用 `apply_window_rect` 与子窗口置顶 `raise_child_window` 迁入子模块 `crates/harness-viz/src/viewport/render/sync.rs`（87 行），`render.rs` 降至 614 行并保持事件循环、渲染线程启动、崩溃隔离与事件处理逻辑不变；`cargo check -p harness-viz`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
+- 桌面文档存储拆分：`apps/desktop/src/document.rs`（678 行）将 `SavedTab` / `SavedWorkspace` / `WorkspaceStorage` / `TabSlot` / `Workspace` 及其方法、工作区解析/保存/检查点恢复函数迁入子模块 `apps/desktop/src/document/store.rs`（282 行），`document.rs` 降至 412 行并保持 `DocumentState` 公开命令签名、撤销重做与持久化逻辑不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 

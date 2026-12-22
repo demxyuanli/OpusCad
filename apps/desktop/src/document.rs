@@ -1,37 +1,20 @@
 //! Shared multi-tab CAD document store with per-tab feature history and undo/redo stacks.
 
+mod store;
+
 use std::collections::HashMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use harness_cad::{CadBuild, CadDocument, DocumentHistory, ProjectFile, ProjectInfo};
-use serde::{Deserialize, Serialize};
+use harness_cad::{CadBuild, CadDocument, DocumentHistory, ProjectInfo};
+use serde::Serialize;
+
+use store::{
+    parse_workspace, restore_latest_checkpoint, restore_workspace, saved_from,
+    write_workspace_file, TabSlot, Workspace, WorkspaceStorage,
+};
 
 const MAX_UNDO_DEPTH: usize = 64;
-const WORKSPACE_FORMAT: &str = "3dexplorer-document-workspace";
-const WORKSPACE_VERSION: u32 = 1;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct SavedTab {
-    id: u64,
-    title: String,
-    document: Option<ProjectFile>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct SavedWorkspace {
-    format: String,
-    version: u32,
-    active_id: u64,
-    next_id: u64,
-    tabs: Vec<SavedTab>,
-}
-
-struct WorkspaceStorage {
-    path: PathBuf,
-    import_root: PathBuf,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryDirection {
@@ -65,92 +48,6 @@ impl Default for DocumentWorkspace {
     }
 }
 
-struct TabSlot {
-    id: u64,
-    title: String,
-    current: Option<CadDocument>,
-    undo: Vec<CadDocument>,
-    redo: Vec<CadDocument>,
-}
-
-struct Workspace {
-    tabs: Vec<TabSlot>,
-    active: usize,
-    next_id: u64,
-}
-
-impl Workspace {
-    fn new() -> Self {
-        let mut workspace = Self {
-            tabs: Vec::new(),
-            active: 0,
-            next_id: 1,
-        };
-        let id = workspace.take_id();
-        workspace.tabs.push(TabSlot {
-            id,
-            title: format!("Document {id}"),
-            current: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
-        });
-        workspace
-    }
-
-    fn take_id(&mut self) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
-        id
-    }
-
-    fn active_tab(&self) -> Result<&TabSlot, String> {
-        self.tabs
-            .get(self.active)
-            .ok_or_else(|| "no active document tab".to_string())
-    }
-
-    fn active_tab_mut(&mut self) -> Result<&mut TabSlot, String> {
-        let index = self.active;
-        self.tabs
-            .get_mut(index)
-            .ok_or_else(|| "no active document tab".to_string())
-    }
-
-    fn find_index(&self, id: u64) -> Result<usize, String> {
-        self.tabs
-            .iter()
-            .position(|tab| tab.id == id)
-            .ok_or_else(|| format!("document tab {id} not found"))
-    }
-
-    fn info(&self) -> DocumentWorkspace {
-        let active_id = self
-            .tabs
-            .get(self.active)
-            .map(|tab| tab.id)
-            .unwrap_or_default();
-        let tabs = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| DocumentTabInfo {
-                id: tab.id,
-                title: tab.title.clone(),
-                active: index == self.active,
-                has_document: tab.current.is_some(),
-                feature_count: tab
-                    .current
-                    .as_ref()
-                    .map(|document| document.history_entries().len())
-                    .unwrap_or(0),
-                can_undo: !tab.undo.is_empty(),
-                can_redo: !tab.redo.is_empty(),
-            })
-            .collect();
-        DocumentWorkspace { active_id, tabs }
-    }
-}
-
 pub struct DocumentState {
     inner: Mutex<Workspace>,
     checkpoints: Mutex<HashMap<String, Option<CadDocument>>>,
@@ -173,7 +70,7 @@ impl DocumentState {
     pub fn load_or_new(path: PathBuf, import_root: PathBuf) -> Self {
         let storage = WorkspaceStorage { path, import_root };
         let mut seeded = false;
-        let workspace = match Self::restore_workspace(&storage) {
+        let workspace = match restore_workspace(&storage) {
             Ok(Some(workspace)) => workspace,
             Ok(None) => {
                 let checkpoint_dir = storage
@@ -182,7 +79,7 @@ impl DocumentState {
                     .map(|dir| dir.join("checkpoints"));
                 let fallback = checkpoint_dir
                     .as_deref()
-                    .and_then(|dir| Self::restore_latest_checkpoint(dir, &storage.import_root));
+                    .and_then(|dir| restore_latest_checkpoint(dir, &storage.import_root));
                 match fallback {
                     Some(workspace) => {
                         seeded = true;
@@ -207,166 +104,13 @@ impl DocumentState {
         state
     }
 
-    fn restore_latest_checkpoint(checkpoint_dir: &Path, import_root: &Path) -> Option<Workspace> {
-        let entries = fs::read_dir(checkpoint_dir).ok()?;
-        let mut candidates: Vec<(u32, PathBuf)> = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-                continue;
-            };
-            let Some(stem) = name
-                .strip_prefix("CP-")
-                .and_then(|rest| rest.strip_suffix(".json"))
-            else {
-                continue;
-            };
-            let Ok(number) = stem.parse::<u32>() else {
-                continue;
-            };
-            candidates.push((number, path));
-        }
-        candidates.sort_by(|left, right| right.0.cmp(&left.0));
-        for (number, path) in candidates {
-            let Some(workspace) = Self::restore_checkpoint_file(number, &path, import_root) else {
-                continue;
-            };
-            return Some(workspace);
-        }
-        None
-    }
-
-    fn restore_checkpoint_file(
-        number: u32,
-        path: &Path,
-        import_root: &Path,
-    ) -> Option<Workspace> {
-        let text = fs::read_to_string(path).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-        if value.get("format").and_then(|item| item.as_str()) != Some("3dexplorer-checkpoint") {
-            return None;
-        }
-        let document_value = value.get("document")?.clone();
-        if document_value.is_null() {
-            return None;
-        }
-        let project: ProjectFile = serde_json::from_value(document_value).ok()?;
-        let document = CadDocument::from_project(project, Some(import_root)).ok()?;
-        let build = document.to_build().ok()?;
-        if !build.verification.passed {
-            return None;
-        }
-        Some(Workspace {
-            tabs: vec![TabSlot {
-                id: 1,
-                title: format!("Restored CP-{number:02}"),
-                current: Some(document),
-                undo: Vec::new(),
-                redo: Vec::new(),
-            }],
-            active: 0,
-            next_id: 2,
-        })
-    }
-
-    fn restore_workspace(storage: &WorkspaceStorage) -> Result<Option<Workspace>, String> {
-        if !storage.path.is_file() {
-            return Ok(None);
-        }
-        let text = fs::read_to_string(&storage.path)
-            .map_err(|err| format!("failed to read workspace file: {err}"))?;
-        Self::parse_workspace(&text, &storage.import_root)
-    }
-
-    fn parse_workspace(text: &str, import_root: &Path) -> Result<Option<Workspace>, String> {
-        let saved: SavedWorkspace = serde_json::from_str(text)
-            .map_err(|err| format!("invalid workspace file: {err}"))?;
-        if saved.format != WORKSPACE_FORMAT {
-            return Err(format!("unsupported workspace format: {}", saved.format));
-        }
-        if saved.version > WORKSPACE_VERSION {
-            return Err(format!("unsupported workspace version: {}", saved.version));
-        }
-        let mut tabs = Vec::new();
-        for tab in saved.tabs {
-            let current = match tab.document {
-                Some(project) => match CadDocument::from_project(project, Some(import_root)) {
-                    Ok(document) => match document.to_build() {
-                        Ok(build) if build.verification.passed => Some(document),
-                        Ok(build) => {
-                            eprintln!(
-                                "skipped restored tab {}: {}",
-                                tab.title,
-                                build.verification.summary()
-                            );
-                            None
-                        }
-                        Err(err) => {
-                            eprintln!("failed to build restored tab {}: {err}", tab.title);
-                            None
-                        }
-                    },
-                    Err(err) => {
-                        eprintln!("failed to replay restored tab {}: {err}", tab.title);
-                        None
-                    }
-                },
-                None => None,
-            };
-            tabs.push(TabSlot {
-                id: tab.id,
-                title: tab.title,
-                current,
-                undo: Vec::new(),
-                redo: Vec::new(),
-            });
-        }
-        if tabs.is_empty() {
-            return Ok(None);
-        }
-        let active = tabs
-            .iter()
-            .position(|tab| tab.id == saved.active_id)
-            .unwrap_or(0);
-        let max_id = tabs.iter().map(|tab| tab.id).max().unwrap_or(0);
-        let next_id = saved.next_id.max(max_id + 1);
-        Ok(Some(Workspace {
-            tabs,
-            active,
-            next_id,
-        }))
-    }
-
-    fn saved_from(workspace: &Workspace) -> SavedWorkspace {
-        let active_id = workspace
-            .tabs
-            .get(workspace.active)
-            .map(|tab| tab.id)
-            .unwrap_or_default();
-        SavedWorkspace {
-            format: WORKSPACE_FORMAT.to_string(),
-            version: WORKSPACE_VERSION,
-            active_id,
-            next_id: workspace.next_id,
-            tabs: workspace
-                .tabs
-                .iter()
-                .map(|tab| SavedTab {
-                    id: tab.id,
-                    title: tab.title.clone(),
-                    document: tab.current.as_ref().map(|document| document.to_project()),
-                })
-                .collect(),
-        }
-    }
-
     /// Persist the current tabs, titles, and documents for restart recovery.
     fn persist(&self) {
         let Some(storage) = self.storage.as_ref() else {
             return;
         };
         let saved = match self.inner.lock() {
-            Ok(workspace) => Self::saved_from(&workspace),
+            Ok(workspace) => saved_from(&workspace),
             Err(_) => return,
         };
         if let Err(err) = write_workspace_file(&storage.path, &saved) {
@@ -377,7 +121,7 @@ impl DocumentState {
     /// Serialize the current tabs, titles, active tab, and documents as workspace JSON.
     pub fn snapshot_workspace_json(&self) -> Result<String, String> {
         let workspace = self.lock()?;
-        let saved = Self::saved_from(&workspace);
+        let saved = saved_from(&workspace);
         serde_json::to_string_pretty(&saved)
             .map_err(|err| format!("failed to encode workspace snapshot: {err}"))
     }
@@ -392,7 +136,7 @@ impl DocumentState {
             .as_ref()
             .map(|storage| storage.import_root.clone())
             .ok_or_else(|| "document workspace storage is unavailable".to_string())?;
-        let restored = Self::parse_workspace(text, &import_root)?
+        let restored = parse_workspace(text, &import_root)?
             .ok_or_else(|| "workspace snapshot contains no tabs".to_string())?;
         let active = restored
             .tabs
@@ -663,16 +407,6 @@ impl Default for DocumentState {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn write_workspace_file(path: &Path, saved: &SavedWorkspace) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create workspace directory: {err}"))?;
-    }
-    let text = serde_json::to_string_pretty(saved)
-        .map_err(|err| format!("failed to encode workspace file: {err}"))?;
-    fs::write(path, text).map_err(|err| format!("failed to write workspace file: {err}"))
 }
 
 pub type SharedDocumentState = Arc<DocumentState>;
