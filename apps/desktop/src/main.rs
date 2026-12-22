@@ -29,7 +29,7 @@ fn main() {
             let sandbox_root = sandbox::sandbox_root(&app_handle);
             let session_dir = sandbox_root.join("sessions");
             let documents = Arc::new(DocumentState::load_or_new(
-                session_dir.join("workspace.json"),
+                session_dir.clone(),
                 sandbox_root.clone(),
             ));
             if let Ok(Some(document)) = documents.current() {

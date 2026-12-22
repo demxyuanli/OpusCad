@@ -37,7 +37,7 @@ const zhCN: Record<MessageKey, string> = {
   "confirm.clear": "确认清空",
   "session.title": "会话历史",
   "session.sub":
-    "归档会将对话、多标签文档工作区（含各标签模型）及检查点文件保存到沙箱 sessions/archive 目录。恢复会替换当前会话并还原归档时的文档标签页、活动模型与检查点。",
+    "会话、消息、时间线、多标签文档工作区与检查点统一保存在沙箱 sessions/sessions.db（SQLite）。归档会写入归档行，恢复会替换当前会话并还原归档时的文档标签页、活动模型与检查点。",
   "session.close": "关闭",
   "session.active": "当前会话",
   "session.activeMeta": "{mode} 模式 / {turns} 轮 / {entries} 条时间线",
@@ -58,7 +58,7 @@ const zhCN: Record<MessageKey, string> = {
   "session.refresh": "刷新",
   "session.confirmClear": "确定删除全部 {count} 个归档会话？此操作不可撤销。",
   "session.confirmDelete": "删除归档会话“{title}”？",
-  "session.archivedNotice": "当前会话已归档到 {directory}",
+  "session.archivedNotice": "当前会话已归档到会话数据库 {directory}",
   "session.restoredNotice": "已恢复归档会话。",
   "session.deletedNotice": "已删除归档会话。",
   "session.clearedNotice": "已清空 {count} 个归档会话。",

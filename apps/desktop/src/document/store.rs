@@ -1,8 +1,8 @@
 //! Workspace tab storage and persistence codecs for the document store.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
+use harness_agent::session_db::{self, ACTIVE_SCOPE};
 use harness_cad::{CadDocument, ProjectFile};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,8 @@ use super::{DocumentTabInfo, DocumentWorkspace};
 
 const WORKSPACE_FORMAT: &str = "3dexplorer-document-workspace";
 const WORKSPACE_VERSION: u32 = 1;
+const CHECKPOINT_FORMAT: &str = "3dexplorer-checkpoint";
+const CHECKPOINT_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct SavedTab {
@@ -28,7 +30,7 @@ pub(super) struct SavedWorkspace {
 }
 
 pub(super) struct WorkspaceStorage {
-    pub(super) path: PathBuf,
+    pub(super) sessions_dir: PathBuf,
     pub(super) import_root: PathBuf,
 }
 
@@ -118,43 +120,46 @@ impl Workspace {
     }
 }
 
-pub(super) fn restore_latest_checkpoint(checkpoint_dir: &Path, import_root: &Path) -> Option<Workspace> {
-    let entries = fs::read_dir(checkpoint_dir).ok()?;
-    let mut candidates: Vec<(u32, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+fn checkpoint_number(id: &str) -> Option<u32> {
+    let upper = id.to_ascii_uppercase();
+    upper.strip_prefix("CP-")?.parse::<u32>().ok()
+}
+
+pub(super) fn restore_latest_checkpoint(
+    sessions_dir: &Path,
+    import_root: &Path,
+) -> Option<Workspace> {
+    let rows = session_db::list_checkpoints(sessions_dir, ACTIVE_SCOPE).ok()?;
+    let mut candidates: Vec<(u32, String)> = Vec::new();
+    for (id, payload) in rows {
+        let Some(number) = checkpoint_number(&id) else {
             continue;
         };
-        let Some(stem) = name
-            .strip_prefix("CP-")
-            .and_then(|rest| rest.strip_suffix(".json"))
-        else {
-            continue;
-        };
-        let Ok(number) = stem.parse::<u32>() else {
-            continue;
-        };
-        candidates.push((number, path));
+        candidates.push((number, payload));
     }
     candidates.sort_by(|left, right| right.0.cmp(&left.0));
-    for (number, path) in candidates {
-        let Some(workspace) = restore_checkpoint_file(number, &path, import_root) else {
-            continue;
-        };
-        return Some(workspace);
+    for (number, payload) in candidates {
+        if let Some(workspace) = restore_checkpoint_payload(number, &payload, import_root) {
+            return Some(workspace);
+        }
     }
     None
 }
 
-pub(super) fn restore_checkpoint_file(
+pub(super) fn restore_checkpoint_payload(
     number: u32,
-    path: &Path,
+    text: &str,
     import_root: &Path,
 ) -> Option<Workspace> {
-    let text = fs::read_to_string(path).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    if value.get("format").and_then(|item| item.as_str()) != Some("3dexplorer-checkpoint") {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if value.get("format").and_then(|item| item.as_str()) != Some(CHECKPOINT_FORMAT) {
+        return None;
+    }
+    let version = value
+        .get("version")
+        .and_then(|item| item.as_u64())
+        .unwrap_or(1);
+    if version > CHECKPOINT_VERSION as u64 {
         return None;
     }
     let document_value = value.get("document")?.clone();
@@ -181,12 +186,10 @@ pub(super) fn restore_checkpoint_file(
 }
 
 pub(super) fn restore_workspace(storage: &WorkspaceStorage) -> Result<Option<Workspace>, String> {
-    if !storage.path.is_file() {
-        return Ok(None);
+    match session_db::load_active_workspace(&storage.sessions_dir)? {
+        Some(text) => parse_workspace(&text, &storage.import_root),
+        None => Ok(None),
     }
-    let text = fs::read_to_string(&storage.path)
-        .map_err(|err| format!("failed to read workspace file: {err}"))?;
-    parse_workspace(&text, &storage.import_root)
 }
 
 pub(super) fn parse_workspace(text: &str, import_root: &Path) -> Result<Option<Workspace>, String> {
@@ -271,12 +274,11 @@ pub(super) fn saved_from(workspace: &Workspace) -> SavedWorkspace {
     }
 }
 
-pub(super) fn write_workspace_file(path: &Path, saved: &SavedWorkspace) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create workspace directory: {err}"))?;
-    }
+pub(super) fn persist_workspace(
+    storage: &WorkspaceStorage,
+    saved: &SavedWorkspace,
+) -> Result<(), String> {
     let text = serde_json::to_string_pretty(saved)
-        .map_err(|err| format!("failed to encode workspace file: {err}"))?;
-    fs::write(path, text).map_err(|err| format!("failed to write workspace file: {err}"))
+        .map_err(|err| format!("failed to encode workspace snapshot: {err}"))?;
+    session_db::save_active_workspace(&storage.sessions_dir, &text)
 }

@@ -10,6 +10,7 @@ pub mod persistence;
 pub mod policy;
 pub mod runner;
 pub mod session;
+pub mod session_db;
 pub mod session_store;
 pub mod text_tool_calls;
 pub mod tool_args;

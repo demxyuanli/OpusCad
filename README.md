@@ -46,8 +46,8 @@
 
 ### 持久化、插件与评测（R4）
 
-- **会话持久化**：`sandbox/sessions/session.json` 保存快照与消息；检查点文档写入 `sandbox/sessions/checkpoints/CP-nn.json`；`workspace.json` 保存多标签工作区。
-- **会话历史与归档**：`sandbox/sessions/archive/<UTC 时间戳>-<标题 slug>/` 保存 `session.json`、`workspace.json` 与 `checkpoints/CP-*.json`，支持归档、列表、恢复、删除、清空与旧版单文件归档兼容；写入与恢复均带事务回滚边界（检查点清理失败时恢复原文件）。
+- **会话持久化（SQLite）**：所有会话状态统一存入 `sandbox/sessions/sessions.db`（`rusqlite` bundled）：`sessions` 表保存活动与归档会话快照/元数据，`messages` 与 `timeline_entries` 分表保存消息和时间线，`workspaces` 保存多标签文档工作区快照，`checkpoints` 按活动/归档作用域保存 `CP-nn` 检查点文档，`meta` 记录 schema 版本与活动会话指针；首次启动自动把旧版 `session.json`、`workspace.json`、`checkpoints/CP-*.json` 与 `archive/` 迁移进数据库并清理已迁移文件。
+- **会话历史与归档**：活动会话与归档会话同为 `sessions` 表中 `archived_at` 区分的数据行，归档行拥有独立工作区与检查点作用域；支持列表、恢复、删除、清空与“删除当前会话”；写入、恢复与检查点替换均在 SQLite 事务中完成（`prepare_checkpoint_restore` 备份活动检查点集合以便回滚）。
 - **对话导出**：将当前会话完整导出为 Markdown 到 `sandbox/exports/conversation-<时间戳>-<轮次>.md`。
 - **插件 SDK**：`sandbox/plugins/*.json` 通过 Schema-driven manifest 注册新工具与 `auto` / `confirm` 审批策略，不修改 Agent 主循环；提供 `echo` / `sum` 处理器与 MCP `tools/list` manifest 转换桥。
 - **评测与基线**：`harness-eval` 提供 53 个确定性场景（基础特征、编辑重放与回滚、导入导出、故障恢复、R3/R4 工具域、会话归档与恢复回滚），生成 JSON 报告、基线对比漂移报告，并可在桌面 Evaluation 面板直接运行。
@@ -242,10 +242,7 @@ sandbox/
 ├── captures/     # viewport_capture 截图 capture-nnn.png
 ├── plugins/      # 插件 manifest *.json
 └── sessions/
-    ├── session.json
-    ├── workspace.json
-    ├── checkpoints/CP-nn.json
-    └── archive/<id>/{session.json,workspace.json,checkpoints/*}
+    └── sessions.db   # SQLite: sessions / messages / timeline_entries / workspaces / checkpoints / meta
 ```
 
 ### 插件示例

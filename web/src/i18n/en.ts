@@ -35,7 +35,7 @@ const en = {
   "confirm.clear": "Confirm clear",
   "session.title": "Session History",
   "session.sub":
-    "Archiving saves the conversation, multi-tab document workspace (with each tab's model), and checkpoint files under sandbox/sessions/archive. Restoring replaces the active session and brings back the archived tabs, active model, and checkpoints.",
+    "Sessions, messages, timelines, multi-tab document workspaces, and checkpoints are stored in sandbox/sessions/sessions.db (SQLite). Archiving writes an archived row; restoring replaces the active session and brings back the archived tabs, active model, and checkpoints.",
   "session.close": "Close",
   "session.active": "Active session",
   "session.activeMeta": "{mode} mode / {turns} turns / {entries} timeline entries",
@@ -56,7 +56,7 @@ const en = {
   "session.refresh": "Refresh",
   "session.confirmClear": "Delete all {count} archived sessions? This cannot be undone.",
   "session.confirmDelete": "Delete archived session \"{title}\"?",
-  "session.archivedNotice": "Active session archived to {directory}",
+  "session.archivedNotice": "Active session archived to session database {directory}",
   "session.restoredNotice": "Archived session restored.",
   "session.deletedNotice": "Archived session deleted.",
   "session.clearedNotice": "Cleared {count} archived sessions.",

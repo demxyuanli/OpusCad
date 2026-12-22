@@ -1,7 +1,6 @@
-//! Checkpoint file persistence for the viewport tool executor.
+//! Checkpoint persistence backed by the SQLite session database.
 
-use std::path::PathBuf;
-
+use harness_agent::session_db::{self, ACTIVE_SCOPE};
 use harness_cad::{CadDocument, ProjectFile};
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +18,7 @@ struct CheckpointFile {
 }
 
 impl ViewportTools {
-    pub(super) fn checkpoint_path(&self, id: &str) -> Result<PathBuf, String> {
+    fn validate_checkpoint_id(id: &str) -> Result<(), String> {
         if id.is_empty()
             || id.contains('/')
             || id.contains('\\')
@@ -28,19 +27,19 @@ impl ViewportTools {
         {
             return Err(format!("invalid checkpoint id '{id}'"));
         }
-        Ok(self
-            .sandbox_root
-            .join("sessions")
-            .join("checkpoints")
-            .join(format!("{id}.json")))
+        Ok(())
     }
 
-    pub(super) fn persist_checkpoint(&self, id: &str, document: &Option<CadDocument>) -> Result<(), String> {
-        let path = self.checkpoint_path(id)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| format!("failed to create checkpoint directory: {err}"))?;
-        }
+    fn sessions_dir(&self) -> std::path::PathBuf {
+        self.sandbox_root.join("sessions")
+    }
+
+    pub(super) fn persist_checkpoint(
+        &self,
+        id: &str,
+        document: &Option<CadDocument>,
+    ) -> Result<(), String> {
+        Self::validate_checkpoint_id(id)?;
         let file = CheckpointFile {
             format: CHECKPOINT_FORMAT.to_string(),
             version: CHECKPOINT_VERSION,
@@ -49,17 +48,15 @@ impl ViewportTools {
         };
         let text = serde_json::to_string_pretty(&file)
             .map_err(|err| format!("failed to encode checkpoint '{id}': {err}"))?;
-        std::fs::write(&path, text)
-            .map_err(|err| format!("failed to write checkpoint '{id}': {err}"))
+        session_db::save_checkpoint(&self.sessions_dir(), ACTIVE_SCOPE, id, &text)
     }
 
     pub(super) fn load_checkpoint(&self, id: &str) -> Result<Option<CadDocument>, String> {
-        let path = self.checkpoint_path(id)?;
-        if !path.is_file() {
+        Self::validate_checkpoint_id(id)?;
+        let Some(text) = session_db::load_checkpoint(&self.sessions_dir(), ACTIVE_SCOPE, id)?
+        else {
             return Err(format!("checkpoint '{id}' was not saved"));
-        }
-        let text = std::fs::read_to_string(&path)
-            .map_err(|err| format!("failed to read checkpoint '{id}': {err}"))?;
+        };
         let file: CheckpointFile = serde_json::from_str(&text)
             .map_err(|err| format!("invalid checkpoint '{id}': {err}"))?;
         if file.format != CHECKPOINT_FORMAT {

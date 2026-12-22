@@ -460,7 +460,7 @@ const content: DesignDocumentContent = {
               index: "R4",
               tag: "Implemented",
               title: "Ecosystem and trust",
-              body: "Session and CP-nn checkpoint document persistence (sandbox/sessions), viewport.capture offscreen PNG with multimodal context injection, schema-driven plugin SDK (sandbox/plugins) with MCP manifest conversion, and a 53-scenario eval baseline with a structured drift report.",
+              body: "Sessions, messages, timelines, workspaces, CP-nn checkpoints, and archives persisted in a SQLite session database (sandbox/sessions/sessions.db) with automatic legacy JSON migration, viewport.capture offscreen PNG with multimodal context injection, schema-driven plugin SDK (sandbox/plugins) with MCP manifest conversion, and a 53-scenario eval baseline with a structured drift report.",
             },
           ],
         },

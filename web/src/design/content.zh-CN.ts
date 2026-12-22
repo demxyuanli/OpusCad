@@ -393,7 +393,7 @@ const content: DesignDocumentContent = {
               index: "R4",
               tag: "已实现",
               title: "生态与信任扩展",
-              body: "会话与 CP-nn 检查点文档磁盘持久化（sandbox/sessions）、viewport.capture 离屏截图与多模态上下文注入、Schema 驱动插件 SDK（sandbox/plugins）与 MCP manifest 转换、53 场景评测与标准化漂移报告。",
+              body: "会话、消息、时间线、工作区、CP-nn 检查点与归档统一持久化到 SQLite 会话数据库（sandbox/sessions/sessions.db）并自动迁移旧版 JSON 文件、viewport.capture 离屏截图与多模态上下文注入、Schema 驱动插件 SDK（sandbox/plugins）与 MCP manifest 转换、53 场景评测与标准化漂移报告。",
             },
           ],
         },

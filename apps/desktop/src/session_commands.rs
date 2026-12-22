@@ -114,10 +114,7 @@ pub fn restore_archived_session(
         None => None,
     };
     let checkpoint_restore = if archived.authoritative_checkpoints {
-        Some(session_store::prepare_checkpoint_restore(
-            &dir,
-            archived.checkpoint_dir.as_deref(),
-        )?)
+        Some(session_store::prepare_checkpoint_restore(&dir, &id)?)
     } else {
         None
     };

@@ -10,8 +10,8 @@ use harness_cad::{CadBuild, CadDocument, DocumentHistory, ProjectInfo};
 use serde::Serialize;
 
 use store::{
-    parse_workspace, restore_latest_checkpoint, restore_workspace, saved_from,
-    write_workspace_file, TabSlot, Workspace, WorkspaceStorage,
+    parse_workspace, persist_workspace, restore_latest_checkpoint, restore_workspace, saved_from,
+    TabSlot, Workspace, WorkspaceStorage,
 };
 
 const MAX_UNDO_DEPTH: usize = 64;
@@ -67,19 +67,17 @@ impl DocumentState {
     }
 
     /// Create the document store and restore the saved workspace when present.
-    pub fn load_or_new(path: PathBuf, import_root: PathBuf) -> Self {
-        let storage = WorkspaceStorage { path, import_root };
+    pub fn load_or_new(sessions_dir: PathBuf, import_root: PathBuf) -> Self {
+        let storage = WorkspaceStorage {
+            sessions_dir,
+            import_root,
+        };
         let mut seeded = false;
         let workspace = match restore_workspace(&storage) {
             Ok(Some(workspace)) => workspace,
             Ok(None) => {
-                let checkpoint_dir = storage
-                    .path
-                    .parent()
-                    .map(|dir| dir.join("checkpoints"));
-                let fallback = checkpoint_dir
-                    .as_deref()
-                    .and_then(|dir| restore_latest_checkpoint(dir, &storage.import_root));
+                let fallback =
+                    restore_latest_checkpoint(&storage.sessions_dir, &storage.import_root);
                 match fallback {
                     Some(workspace) => {
                         seeded = true;
@@ -113,7 +111,7 @@ impl DocumentState {
             Ok(workspace) => saved_from(&workspace),
             Err(_) => return,
         };
-        if let Err(err) = write_workspace_file(&storage.path, &saved) {
+        if let Err(err) = persist_workspace(storage, &saved) {
             eprintln!("failed to persist document workspace: {err}");
         }
     }

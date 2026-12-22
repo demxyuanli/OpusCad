@@ -1,8 +1,9 @@
-//! Deterministic scenarios for archived session storage and checkpoint restore rollback.
+//! Deterministic scenarios for SQLite session storage, archive rows, and checkpoint restore.
 
 use std::fs;
 use std::path::Path;
 
+use harness_agent::session_db::{self, ACTIVE_SCOPE};
 use harness_agent::session_store::{
     archive_session, clear_archived, delete_archived, list_history, prepare_checkpoint_restore,
     restore_archived, valid_id,
@@ -21,24 +22,6 @@ fn write_text(path: &Path, text: &str) -> Result<(), String> {
             .map_err(|err| format!("failed to create '{}': {err}", parent.display()))?;
     }
     fs::write(path, text).map_err(|err| format!("failed to write '{}': {err}", path.display()))
-}
-
-fn read_text(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path)
-        .map_err(|err| format!("failed to read '{}': {err}", path.display()))
-}
-
-fn expect_text(path: &Path, expected: &str) -> Result<(), String> {
-    let actual = read_text(path)?;
-    if actual != expected {
-        return Err(format!(
-            "'{}' contained '{}' instead of '{}'",
-            path.display(),
-            actual,
-            expected
-        ));
-    }
-    Ok(())
 }
 
 fn sample_snapshot() -> HarnessSnapshot {
@@ -87,87 +70,6 @@ fn sample_messages() -> Vec<ChatMessage> {
     ]
 }
 
-struct DeleteBlocker {
-    #[cfg(windows)]
-    _handle: fs::File,
-    #[cfg(unix)]
-    dir: std::path::PathBuf,
-    #[cfg(unix)]
-    prior_mode: Option<u32>,
-}
-
-#[cfg(windows)]
-fn block_delete(path: &Path) -> Result<DeleteBlocker, String> {
-    use std::os::windows::fs::OpenOptionsExt;
-    const FILE_SHARE_READ: u32 = 0x0000_0001;
-    let handle = fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(path)
-        .map_err(|err| format!("failed to lock '{}': {err}", path.display()))?;
-    Ok(DeleteBlocker { _handle: handle })
-}
-
-#[cfg(windows)]
-fn block_read(path: &Path) -> Result<DeleteBlocker, String> {
-    use std::os::windows::fs::OpenOptionsExt;
-    let handle = fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(path)
-        .map_err(|err| format!("failed to lock '{}': {err}", path.display()))?;
-    Ok(DeleteBlocker { _handle: handle })
-}
-
-#[cfg(unix)]
-fn block_delete(path: &Path) -> Result<DeleteBlocker, String> {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = path
-        .parent()
-        .ok_or_else(|| format!("path '{}' has no parent directory", path.display()))?
-        .to_path_buf();
-    let metadata = fs::metadata(&dir)
-        .map_err(|err| format!("failed to read permissions of '{}': {err}", dir.display()))?;
-    let prior_mode = metadata.permissions().mode();
-    let mut permissions = metadata.permissions();
-    permissions.set_mode(0o555);
-    fs::set_permissions(&dir, permissions)
-        .map_err(|err| format!("failed to mark '{}' read-only: {err}", dir.display()))?;
-    Ok(DeleteBlocker {
-        dir,
-        prior_mode: Some(prior_mode),
-    })
-}
-
-#[cfg(not(any(windows, unix)))]
-fn block_delete(path: &Path) -> Result<DeleteBlocker, String> {
-    Err(format!(
-        "delete blocking is unsupported for '{}' on this platform",
-        path.display()
-    ))
-}
-
-impl Drop for DeleteBlocker {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Some(mode) = self.prior_mode {
-                let mut permissions = match fs::metadata(&self.dir) {
-                    Ok(metadata) => metadata.permissions(),
-                    Err(_) => return,
-                };
-                permissions.set_mode(mode);
-                let _ = fs::set_permissions(&self.dir, permissions);
-            }
-        }
-        #[cfg(windows)]
-        {
-            let _ = &self._handle;
-        }
-    }
-}
-
 fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
     let sessions_dir = run.executor.sandbox_root().join("sessions");
     let snapshot = sample_snapshot();
@@ -176,8 +78,8 @@ fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
     let cp1 = r#"{"checkpoint":"CP-01","marker":"one"}"#;
     let cp2 = r#"{"checkpoint":"CP-02","marker":"two"}"#;
 
-    write_text(&sessions_dir.join("checkpoints").join("CP-01.json"), cp1)?;
-    write_text(&sessions_dir.join("checkpoints").join("CP-02.json"), cp2)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01", cp1)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02", cp2)?;
 
     let summary = archive_session(&sessions_dir, &snapshot, &messages, Some(workspace))?;
     if !valid_id(&summary.id) {
@@ -194,21 +96,24 @@ fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
     if summary.updated_ms == 0 {
         return Err("archive summary timestamp was zero".to_string());
     }
-    let entry_dir = sessions_dir.join("archive").join(&summary.id);
-    for relative in [
-        "session.json",
-        "workspace.json",
-        "checkpoints/CP-01.json",
-        "checkpoints/CP-02.json",
-    ] {
-        let path = entry_dir.join(relative);
-        if !path.is_file() {
-            return Err(format!("archived file '{relative}' is missing"));
-        }
+    let db_file = session_db::db_path(&sessions_dir);
+    if !db_file.is_file() {
+        return Err(format!(
+            "session database '{}' was not created",
+            db_file.display()
+        ));
     }
-    expect_text(&entry_dir.join("workspace.json"), workspace)?;
-    expect_text(&entry_dir.join("checkpoints").join("CP-01.json"), cp1)?;
-    expect_text(&entry_dir.join("checkpoints").join("CP-02.json"), cp2)?;
+    if session_db::load_checkpoint(&sessions_dir, &summary.id, "CP-01")?.as_deref() != Some(cp1)
+        || session_db::load_checkpoint(&sessions_dir, &summary.id, "CP-02")?.as_deref()
+            != Some(cp2)
+    {
+        return Err("archived checkpoints were not copied into the archive scope".to_string());
+    }
+
+    session_db::save_active_workspace(&sessions_dir, workspace)?;
+    if session_db::load_active_workspace(&sessions_dir)?.as_deref() != Some(workspace) {
+        return Err("active workspace snapshot did not round-trip".to_string());
+    }
 
     let history = list_history(&sessions_dir, &snapshot)?;
     if history.active_title != "Archive Bench" || history.active_mode != "build" {
@@ -220,6 +125,12 @@ fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
             summary.id, history.archived
         ));
     }
+    if !history.directory.ends_with("sessions.db") {
+        return Err(format!(
+            "unexpected history directory '{}'",
+            history.directory
+        ));
+    }
 
     let archived = restore_archived(&sessions_dir, &summary.id)?;
     if archived.snapshot.title != snapshot.title
@@ -227,7 +138,6 @@ fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
         || archived.messages.len() != messages.len()
         || archived.workspace.as_deref() != Some(workspace)
         || !archived.authoritative_checkpoints
-        || archived.checkpoint_dir.is_none()
     {
         return Err(format!(
             "unexpected restored archive payload for '{}'",
@@ -235,27 +145,27 @@ fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
         ));
     }
 
-    let active_checkpoints = sessions_dir.join("checkpoints");
-    write_text(&active_checkpoints.join("CP-01.json"), "changed")?;
-    write_text(&active_checkpoints.join("CP-02.json"), "changed")?;
-    write_text(&active_checkpoints.join("CP-03.json"), "stale")?;
-    write_text(&active_checkpoints.join("keep.txt"), "keep")?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01", "changed")?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02", "changed")?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-03", "stale")?;
 
-    let mut restore =
-        prepare_checkpoint_restore(&sessions_dir, archived.checkpoint_dir.as_deref())?;
+    let mut restore = prepare_checkpoint_restore(&sessions_dir, &summary.id)?;
     restore.apply()?;
     restore.commit();
-    expect_text(&active_checkpoints.join("CP-01.json"), cp1)?;
-    expect_text(&active_checkpoints.join("CP-02.json"), cp2)?;
-    if active_checkpoints.join("CP-03.json").exists() {
-        return Err("stale checkpoint CP-03.json was not removed".to_string());
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01")?.as_deref() != Some(cp1)
+        || session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02")?.as_deref()
+            != Some(cp2)
+    {
+        return Err("checkpoint restore did not replace active checkpoints".to_string());
     }
-    expect_text(&active_checkpoints.join("keep.txt"), "keep")?;
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-03")?.is_some() {
+        return Err("stale checkpoint CP-03 was not removed".to_string());
+    }
 
     delete_archived(&sessions_dir, &summary.id)?;
-    if entry_dir.exists() {
+    if !session_db::list_checkpoints(&sessions_dir, &summary.id)?.is_empty() {
         return Err(format!(
-            "archive entry '{}' still exists after delete",
+            "archived checkpoints for '{}' still exist after delete",
             summary.id
         ));
     }
@@ -267,60 +177,64 @@ fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
 
 fn verify_checkpoint_restore_rollback(run: &ScenarioRun<'_>) -> Result<(), String> {
     let sessions_dir = run.executor.sandbox_root().join("sessions");
-    let active = sessions_dir.join("checkpoints");
-    let archive_checkpoints = sessions_dir.join("archive-src-checkpoints");
-    let cp1_old = r#"{"checkpoint":"CP-01","version":"old"}"#;
+    let messages = sample_messages();
+    let mut snapshot = sample_snapshot();
+    snapshot.checkpoints = vec![CheckpointInfo {
+        id: "CP-01".to_string(),
+        turn: 1,
+        label: "Initial box".to_string(),
+        timeline_len: 2,
+        history_len: 1,
+    }];
     let cp1_new = r#"{"checkpoint":"CP-01","version":"new"}"#;
+    let cp1_old = r#"{"checkpoint":"CP-01","version":"old"}"#;
     let cp2_old = r#"{"checkpoint":"CP-02","version":"old"}"#;
     let cp99_old = r#"{"checkpoint":"CP-99","version":"old"}"#;
 
-    write_text(&active.join("CP-01.json"), cp1_old)?;
-    write_text(&active.join("CP-02.json"), cp2_old)?;
-    write_text(&active.join("CP-99.json"), cp99_old)?;
-    write_text(&active.join("keep.txt"), "keep")?;
-    write_text(&archive_checkpoints.join("CP-01.json"), cp1_new)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01", cp1_new)?;
+    let summary = archive_session(&sessions_dir, &snapshot, &messages, None)?;
 
-    let mut restore =
-        prepare_checkpoint_restore(&sessions_dir, Some(&archive_checkpoints))?;
-    let blocker = block_delete(&active.join("CP-99.json"))?;
-    let err = match restore.apply() {
-        Ok(()) => return Err("checkpoint restore should fail while CP-99 cannot be removed".into()),
-        Err(err) => err,
-    };
-    if !err.starts_with("failed to remove stale checkpoint") {
-        return Err(format!("unexpected restore failure: {err}"));
-    }
-    expect_text(&active.join("CP-01.json"), cp1_old)?;
-    expect_text(&active.join("CP-02.json"), cp2_old)?;
-    expect_text(&active.join("CP-99.json"), cp99_old)?;
-    expect_text(&active.join("keep.txt"), "keep")?;
-    drop(blocker);
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01", cp1_old)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02", cp2_old)?;
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-99", cp99_old)?;
 
-    #[cfg(windows)]
+    let mut restore = prepare_checkpoint_restore(&sessions_dir, &summary.id)?;
+    restore.apply()?;
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01")?.as_deref()
+        != Some(cp1_new)
     {
-        let locked = block_read(&active.join("CP-99.json"))?;
-        let err = match prepare_checkpoint_restore(&sessions_dir, Some(&archive_checkpoints)) {
-            Ok(_) => return Err("backup should fail while CP-99 cannot be read".into()),
-            Err(err) => err,
-        };
-        if !err.starts_with("failed to back up stale checkpoint") {
-            return Err(format!("unexpected backup failure: {err}"));
-        }
-        drop(locked);
-        expect_text(&active.join("CP-01.json"), cp1_old)?;
-        expect_text(&active.join("CP-02.json"), cp2_old)?;
-        expect_text(&active.join("CP-99.json"), cp99_old)?;
+        return Err("checkpoint restore did not apply the archived checkpoint".to_string());
+    }
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02")?.is_some()
+        || session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-99")?.is_some()
+    {
+        return Err("checkpoint restore kept stale checkpoints".to_string());
     }
 
-    let mut restore =
-        prepare_checkpoint_restore(&sessions_dir, Some(&archive_checkpoints))?;
+    restore.rollback();
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01")?.as_deref()
+        != Some(cp1_old)
+        || session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02")?.as_deref()
+            != Some(cp2_old)
+        || session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-99")?.as_deref()
+            != Some(cp99_old)
+    {
+        return Err("checkpoint rollback did not restore prior active checkpoints".to_string());
+    }
+
+    let mut restore = prepare_checkpoint_restore(&sessions_dir, &summary.id)?;
     restore.apply()?;
     restore.commit();
-    expect_text(&active.join("CP-01.json"), cp1_new)?;
-    if active.join("CP-02.json").exists() || active.join("CP-99.json").exists() {
-        return Err("stale checkpoints were not removed after the lock was released".to_string());
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01")?.as_deref()
+        != Some(cp1_new)
+    {
+        return Err("committed checkpoint restore was not persisted".to_string());
     }
-    expect_text(&active.join("keep.txt"), "keep")?;
+    if session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-02")?.is_some()
+        || session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-99")?.is_some()
+    {
+        return Err("committed checkpoint restore kept stale checkpoints".to_string());
+    }
     Ok(())
 }
 
@@ -328,23 +242,103 @@ fn verify_archive_legacy_guards(run: &ScenarioRun<'_>) -> Result<(), String> {
     let sessions_dir = run.executor.sandbox_root().join("sessions");
     let snapshot = sample_snapshot();
     let messages = sample_messages();
-    let legacy_path = sessions_dir
-        .join("archive")
-        .join("legacy-test.json");
 
-    harness_agent::persistence::write_session_file(&legacy_path, &snapshot, &messages)?;
-    let history = list_history(&sessions_dir, &snapshot)?;
-    if history.archived.len() != 1 || history.archived[0].id != "legacy-test" {
-        return Err(format!("legacy archive was not listed: {:?}", history.archived));
+    session_db::save_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01", r#"{"keep":"active"}"#)?;
+    session_db::save_active_workspace(&sessions_dir, r#"{"active":true}"#)?;
+    session_db::save_active_session(&sessions_dir, &snapshot, &messages)?;
+    if !harness_agent::persistence::delete_session(&sessions_dir)? {
+        return Err("active session deletion reported no change".to_string());
     }
-    let legacy = restore_archived(&sessions_dir, "legacy-test")?;
+    if harness_agent::persistence::load_session(&sessions_dir)?.is_some() {
+        return Err("active session still loads after deletion".to_string());
+    }
+    if session_db::load_active_workspace(&sessions_dir)?.as_deref() != Some(r#"{"active":true}"#)
+        || session_db::load_checkpoint(&sessions_dir, ACTIVE_SCOPE, "CP-01")?.is_none()
+    {
+        return Err("active session deletion removed workspace or checkpoints".to_string());
+    }
+    if harness_agent::persistence::delete_session(&sessions_dir)? {
+        return Err("deleting an absent active session reported a change".to_string());
+    }
+
+    let legacy_dir = run.executor.sandbox_root().join("sessions-legacy");
+    let legacy_snapshot = snapshot.clone();
+    harness_agent::persistence::write_session_file(
+        &legacy_dir.join("session.json"),
+        &legacy_snapshot,
+        &messages,
+    )?;
+    let legacy_workspace = r#"{"format":"3dexplorer-document-workspace","version":1,"tabs":[]}"#;
+    write_text(&legacy_dir.join("workspace.json"), legacy_workspace)?;
+    write_text(
+        &legacy_dir.join("checkpoints").join("CP-01.json"),
+        r#"{"checkpoint":"CP-01","legacy":true}"#,
+    )?;
+
+    let flat_path = legacy_dir.join("archive").join("legacy-test.json");
+    harness_agent::persistence::write_session_file(&flat_path, &snapshot, &messages)?;
+
+    let mut dir_snapshot = snapshot.clone();
+    dir_snapshot.title = "Legacy Dir".to_string();
+    let dir_id = "20260101-000000-legacy-dir";
+    let dir_path = legacy_dir.join("archive").join(dir_id);
+    harness_agent::persistence::write_session_file(
+        &dir_path.join("session.json"),
+        &dir_snapshot,
+        &messages,
+    )?;
+    write_text(&dir_path.join("workspace.json"), r#"{"dir":true}"#)?;
+    write_text(
+        &dir_path.join("checkpoints").join("CP-02.json"),
+        r#"{"checkpoint":"CP-02","legacy":true}"#,
+    )?;
+
+    let loaded = harness_agent::persistence::load_session(&legacy_dir)?
+        .ok_or_else(|| "legacy active session was not migrated".to_string())?;
+    if loaded.0.title != snapshot.title || loaded.1.len() != messages.len() {
+        return Err("legacy active session migration lost data".to_string());
+    }
+    if session_db::load_active_workspace(&legacy_dir)?.as_deref() != Some(legacy_workspace) {
+        return Err("legacy workspace was not migrated".to_string());
+    }
+    if session_db::load_checkpoint(&legacy_dir, ACTIVE_SCOPE, "CP-01")?.as_deref()
+        != Some(r#"{"checkpoint":"CP-01","legacy":true}"#)
+    {
+        return Err("legacy checkpoint was not migrated".to_string());
+    }
+    if legacy_dir.join("session.json").exists()
+        || legacy_dir.join("workspace.json").exists()
+        || legacy_dir.join("archive").exists()
+        || legacy_dir.join("checkpoints").exists()
+    {
+        return Err("legacy JSON files were not cleaned up after migration".to_string());
+    }
+
+    let legacy_history = list_history(&legacy_dir, &snapshot)?;
+    if legacy_history.archived.len() != 2
+        || !legacy_history.archived.iter().any(|item| item.id == "legacy-test")
+        || !legacy_history.archived.iter().any(|item| item.id == dir_id)
+    {
+        return Err(format!(
+            "legacy archives were not migrated: {:?}",
+            legacy_history.archived
+        ));
+    }
+    let legacy = restore_archived(&legacy_dir, "legacy-test")?;
     if legacy.workspace.is_some()
-        || legacy.checkpoint_dir.is_some()
         || legacy.authoritative_checkpoints
         || legacy.snapshot.title != snapshot.title
         || legacy.messages.len() != messages.len()
     {
-        return Err("unexpected legacy archive restore result".to_string());
+        return Err("unexpected legacy flat archive restore result".to_string());
+    }
+    let directory = restore_archived(&legacy_dir, dir_id)?;
+    if directory.workspace.as_deref() != Some(r#"{"dir":true}"#)
+        || !directory.authoritative_checkpoints
+        || directory.snapshot.title != "Legacy Dir"
+        || session_db::load_checkpoint(&legacy_dir, dir_id, "CP-02")?.is_none()
+    {
+        return Err("unexpected legacy directory archive restore result".to_string());
     }
 
     if !valid_id("CP-01_x") || valid_id("") || valid_id("../legacy-test") || valid_id("a b") {
@@ -374,46 +368,42 @@ fn verify_archive_legacy_guards(run: &ScenarioRun<'_>) -> Result<(), String> {
         Err(err) => return Err(format!("unexpected missing archive error: {err}")),
         Ok(_) => return Err("restore_archived accepted a missing archive".to_string()),
     }
+    if let Err(err) = prepare_checkpoint_restore(&sessions_dir, "missing") {
+        if !err.contains("was not found") {
+            return Err(format!("unexpected missing archive restore error: {err}"));
+        }
+    } else {
+        return Err("prepare_checkpoint_restore accepted a missing archive".to_string());
+    }
 
     let first = archive_session(&sessions_dir, &snapshot, &messages, Some("workspace-a"))?;
     let second = archive_session(&sessions_dir, &snapshot, &messages, Some("workspace-b"))?;
     if first.id == second.id {
         return Err(format!("archive ids collided: '{}'", first.id));
     }
-    let archive_dir = sessions_dir.join("archive");
-    expect_text(
-        &archive_dir.join(&first.id).join("workspace.json"),
-        "workspace-a",
-    )?;
-    expect_text(
-        &archive_dir.join(&second.id).join("workspace.json"),
-        "workspace-b",
-    )?;
-    if list_history(&sessions_dir, &snapshot)?.archived.len() != 3 {
-        return Err("expected three archived sessions after two archives".to_string());
+    if restore_archived(&sessions_dir, &first.id)?.workspace.as_deref() != Some("workspace-a")
+        || restore_archived(&sessions_dir, &second.id)?.workspace.as_deref() != Some("workspace-b")
+    {
+        return Err("archive workspace snapshots were mixed up".to_string());
     }
-
-    let corrupt_dir = archive_dir.join("corrupt");
-    write_text(&corrupt_dir.join("session.json"), "{ not valid json")?;
-    fs::create_dir_all(archive_dir.join("empty-dir"))
-        .map_err(|err| format!("failed to create empty archive dir: {err}"))?;
-    if list_history(&sessions_dir, &snapshot)?.archived.len() != 3 {
-        return Err("corrupt or incomplete archives were listed".to_string());
+    if list_history(&sessions_dir, &snapshot)?.archived.len() != 2 {
+        return Err("archived session list contained unexpected entries".to_string());
     }
-    match restore_archived(&sessions_dir, "corrupt") {
-        Err(err) if err.contains("invalid session file") => {}
-        Err(err) => return Err(format!("unexpected corrupt archive error: {err}")),
-        Ok(_) => return Err("corrupt archive was restored".to_string()),
+    match restore_archived(&sessions_dir, "session-1") {
+        Err(err) if err.contains("was not found") => {}
+        Err(err) => return Err(format!("unexpected active row archive error: {err}")),
+        Ok(_) => return Err("restore_archived accepted an active session row".to_string()),
     }
 
     let removed = clear_archived(&sessions_dir)?;
-    if removed != 4 {
-        return Err(format!("clear_archived removed {removed} entries instead of 4"));
+    if removed != 2 {
+        return Err(format!(
+            "clear_archived removed {removed} entries instead of 2"
+        ));
     }
     if !list_history(&sessions_dir, &snapshot)?.archived.is_empty() {
         return Err("archive list was not empty after clear".to_string());
     }
-    let _ = fs::remove_dir_all(archive_dir.join("empty-dir"));
     Ok(())
 }
 
@@ -429,7 +419,7 @@ pub(crate) fn session_archive_scenarios() -> Vec<Scenario> {
     vec![
         Scenario {
             id: "session_archive_roundtrip",
-            title: "Archive a session with workspace and checkpoints, then restore and delete it",
+            title: "Archive a SQLite session with workspace and checkpoints, then restore and delete it",
             prompts: vec!["Build a box"],
             provider: archive_provider(),
             approval: ApprovalPolicy::ApproveAll,
@@ -440,7 +430,7 @@ pub(crate) fn session_archive_scenarios() -> Vec<Scenario> {
         },
         Scenario {
             id: "session_checkpoint_restore_rollback",
-            title: "Roll back a checkpoint restore after a stale checkpoint cannot be deleted",
+            title: "Restore archived SQLite checkpoints atomically and roll back to prior checkpoints",
             prompts: vec!["Build a box"],
             provider: archive_provider(),
             approval: ApprovalPolicy::ApproveAll,
@@ -451,7 +441,7 @@ pub(crate) fn session_archive_scenarios() -> Vec<Scenario> {
         },
         Scenario {
             id: "session_archive_legacy_guards",
-            title: "Keep legacy archives compatible, reject invalid ids, and clear archives",
+            title: "Migrate legacy JSON sessions, reject invalid ids, and clear archived rows",
             prompts: vec!["Build a box"],
             provider: archive_provider(),
             approval: ApprovalPolicy::ApproveAll,

@@ -109,7 +109,7 @@ impl HarnessSnapshot {
                 kernel: "dogs / OCCT Rust port".to_string(),
                 renderer: "rustcoin3d / wgpu 30".to_string(),
                 sandbox: "in-process kernel + sandboxed file exchange (approval)".to_string(),
-                sessions: "sandbox/sessions (disk)".to_string(),
+                sessions: "sandbox/sessions/sessions.db (SQLite)".to_string(),
             },
             busy: false,
             pending_plan: None,
