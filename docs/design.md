@@ -107,7 +107,7 @@ graph TD
 │       └── src/{lib,viewport,platform,scenes,cad,display}.rs (+ viewport/render/{sync,capture}.rs)
 ├── apps/desktop/                   Tauri v2 桌面宿主
 │   ├── tauri.conf.json
-│   └── src/{main,document,viewport_tools,agent_host,eval_host,sandbox,platform}.rs (+ document/store.rs, agent_host/{provider,jobs,export}.rs, viewport_tools/{checkpoint,state}.rs)
+│   └── src/{main,document,document_commands,viewport_commands,viewport_tools,agent_host,eval_host,sandbox,platform,session_commands}.rs (+ document/store.rs, agent_host/{provider,jobs,export}.rs, viewport_tools/{checkpoint,state}.rs)
 └── web/                            React + TypeScript 前端
     ├── package.json / vite.config.ts / index.html / tsconfig*.json
     └── src/
@@ -463,6 +463,8 @@ CadDocument {
 
 ### 8.2 Tauri 命令清单
 
+视口/标签页/历史命令实现在 `viewport_commands.rs`，文档/特征/工程命令实现在 `document_commands.rs`，`main.rs` 仅保留模块装配、`ViewportState`、启动恢复与 `invoke_handler` 注册。
+
 | 命令 | 参数 | 返回 | 行为要点 |
 | --- | --- | --- | --- |
 | `set_viewport_rect` | `rect: {x,y,width,height,visible,scale}` | `()` | 更新缩放因子并转发 `host.set_rect`。 |
@@ -509,7 +511,7 @@ CadDocument {
   1. 对活动标签 `shift(direction)` 弹出目标文档并移动栈；
   2. `to_build()` → 校验 `verification.passed` → 调用 `present(&build)`（由宿主实现为 `host.set_cad_build`）；
   3. 任一步失败则反向 `shift` 恢复该标签历史栈并返回错误。
-- `present_restored`（`main.rs`）在宿主未就绪时返回 `viewport host is not ready`；`present_active_tab` 在活动标签为空时调用 `host.clear_cad()` 恢复示例场景；`clear_viewport_cad` 在宿主尚未创建时静默成功。
+- `present_restored`（`viewport_commands.rs`，`pub(crate)`）在宿主未就绪时返回 `viewport host is not ready`；`present_active_tab` 在活动标签为空时调用 `host.clear_cad()` 恢复示例场景；`clear_viewport_cad` 在宿主尚未创建时静默成功。
 
 ### 8.4 Agent 宿主（`agent_host.rs` + `agent_host/{provider,jobs,export}.rs`）
 
@@ -952,4 +954,5 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 - 参数化重放壳体辅助拆分：`crates/harness-cad/src/document/replay.rs`（649 行）将壳体开口面法向 `face_outward_normal`、原始体壳体内腔 `primitive_shell_inner`、包围盒 `shape_bounds3` 与开口切割体 `opening_cutter` 迁入子模块 `crates/harness-cad/src/document/replay/shell.rs`（137 行），`replay.rs` 降至 523 行并保持特征重放顺序、校验与错误文案不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 - 评测场景拆分：`crates/harness-eval/src/scenarios_ext.rs`（633 行）拆分为模块根 `scenarios_ext.rs`（13 行，组合入口）、`scenarios_ext/plans.rs`（178 行，脚本/恢复计划与预载辅助）、`scenarios_ext/features.rs`（304 行，倒角/抽壳/楔形/阵列/镜像/扫掠/命名特征场景）、`scenarios_ext/tools.rs`（197 行，查询/视口/插件场景），保持 53 个评测场景 ID、提示、验证函数与基线结果完全不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 - 视口截图逻辑拆分：`crates/harness-viz/src/viewport/render.rs`（614 行）将 `UserEvent::Capture` 分支的离屏渲染、`catch_unwind` 隔离、错误回写与 PNG 编码迁入 `crates/harness-viz/src/viewport/render/capture.rs`（56 行，`ViewportApp::handle_capture`），`render.rs` 降至 572 行并保持事件循环、崩溃恢复与截图行为不变；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
+- 桌面入口命令拆分：`apps/desktop/src/main.rs`（589 行）将视口、工作区标签页与历史命令（`set_viewport_rect`、`get_viewport_status`、`get_document_workspace`、`create_document_tab`、`activate_document_tab`、`close_document_tab`、`get_document_history`、`undo_document`、`redo_document`、`set_scene`、`set_display_mode`、`reset_camera`）及 `present_restored` / `shutdown_viewport` 迁入 `apps/desktop/src/viewport_commands.rs`（344 行），将文档/特征/工程命令（`edit_document_feature`、`save_project_file`、`load_project_file`、`set_cad_shape`）及 `FeatureEditResponse` / `CadShapeInput` 迁入 `apps/desktop/src/document_commands.rs`（143 行）；`main.rs` 降至 125 行，仅保留模块注册、`ViewportState`、启动恢复与 `invoke_handler` 路由（命令顺序、参数、返回值与错误文案不变）；`cargo check --workspace`、`cargo build --release -p desktop` 通过，`cargo run -p harness-eval --release -- --baseline benchmarks/baseline.json` 输出 `passed=53/53` 且 `baseline: match`。
 
