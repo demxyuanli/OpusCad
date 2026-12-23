@@ -42,6 +42,29 @@ export type BooleanOperandDetail = {
 
 export type MirrorPlaneName = "xy" | "yz" | "zx";
 
+export type RevolveAxisName = "x" | "y" | "z";
+
+export type SketchConstraint =
+  | {
+      kind: "parallel" | "perpendicular" | "tangent";
+      edge_a: number;
+      edge_b: number;
+    }
+  | { kind: "length"; edge: number; value: number }
+  | {
+      kind: "distance";
+      vertex_a: number;
+      vertex_b: number;
+      value: number;
+    }
+  | { kind: "angle"; edge_a: number; edge_b: number; angle_deg: number };
+
+export type LoftSection = {
+  offset: number;
+  profile: number[][];
+  holes?: number[][][];
+};
+
 export type FeatureDetail =
   | { op: "primitive"; spec: CadSpecDetail }
   | { op: "boolean"; operation: string; operand: BooleanOperandDetail }
@@ -54,6 +77,42 @@ export type FeatureDetail =
   | { op: "chamfer"; distance: number; edges: number[] }
   | { op: "shell"; thickness: number; opening_faces: number[] }
   | { op: "wedge"; dx: number; dy: number; dz: number; ltx: number }
+  | {
+      op: "extrude";
+      plane: MirrorPlaneName;
+      profile: number[][];
+      holes?: number[][][];
+      constraints?: SketchConstraint[];
+      operation?: string;
+      height: number;
+    }
+  | {
+      op: "revolve";
+      plane: MirrorPlaneName;
+      profile: number[][];
+      holes?: number[][][];
+      constraints?: SketchConstraint[];
+      operation?: string;
+      axis: RevolveAxisName;
+      angle_deg: number;
+    }
+  | {
+      op: "loft";
+      plane: MirrorPlaneName;
+      sections: LoftSection[];
+      operation?: string;
+      ruled?: boolean;
+    }
+  | {
+      op: "path_sweep";
+      plane: MirrorPlaneName;
+      profile: number[][];
+      holes?: number[][][];
+      constraints?: SketchConstraint[];
+      path: number[][];
+      operation?: string;
+      ruled?: boolean;
+    }
   | {
       op: "pattern";
       count: number;
@@ -87,10 +146,33 @@ export type HistoryFeature = {
   detail?: FeatureDetail | null;
 };
 
+export type ParameterInfo = {
+  name: string;
+  expression: string;
+  value: number;
+};
+
+export type ParameterBinding = {
+  feature: string;
+  parameter: string;
+  expression: string;
+};
+
 export type DocumentHistory = {
   can_undo: boolean;
   can_redo: boolean;
   features: HistoryFeature[];
+  parameters?: ParameterInfo[];
+  bindings?: ParameterBinding[];
+};
+
+export type ParameterUpdateResponse = {
+  shape: string;
+  volume: number;
+  surface_area: number;
+  verification: VerificationReport;
+  history: DocumentHistory;
+  workspace: DocumentWorkspace;
 };
 
 export type FeatureCheck = {
@@ -127,6 +209,14 @@ export type FeatureEditInput = {
   ltx?: number;
   keep_original?: boolean;
   plane?: MirrorPlaneName;
+  profile?: [number, number][];
+  holes?: [number, number][][];
+  axis?: RevolveAxisName;
+  angle_deg?: number;
+  constraints?: SketchConstraint[];
+  sections?: LoftSection[];
+  path?: [number, number][];
+  ruled?: boolean;
 };
 
 export type FeatureEditResponse = {
@@ -494,6 +584,8 @@ export const EMPTY_STATUS: ViewportStatus = {
     can_undo: false,
     can_redo: false,
     features: [],
+    parameters: [],
+    bindings: [],
   },
   workspace: {
     active_id: 0,

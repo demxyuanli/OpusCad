@@ -1,8 +1,10 @@
 //! Editable feature parameter patches applied without replaying history.
 
 use super::{
-    build_transform, is_identity_transform, validate_chamfer, validate_fillet,
-    validate_multi_transform, validate_shell, validate_wedge, Feature, FeatureEdit,
+    build_transform, is_identity_transform, normalize_constrained_profile, normalize_loft_sections,
+    normalize_sketch_holes, normalize_sketch_path, validate_chamfer, validate_extrude,
+    validate_fillet, validate_multi_transform, validate_revolve, validate_shell, validate_wedge,
+    Feature, FeatureEdit,
 };
 use crate::spec::CadSpec;
 
@@ -253,6 +255,205 @@ impl Feature {
                     return Err("no editable parameters were provided".to_string());
                 }
                 validate_multi_transform("sweep", *steps, translate, rotate_deg)?;
+            }
+            Self::Extrude {
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                height,
+            } => {
+                const ALLOWED: [&str; 7] = [
+                    "name",
+                    "plane",
+                    "profile",
+                    "holes",
+                    "constraints",
+                    "height",
+                    "operation",
+                ];
+                reject_disallowed(edit, "extrude", &ALLOWED)?;
+                let mut provided = false;
+                if let Some(next) = edit.plane {
+                    *plane = next;
+                    provided = true;
+                }
+                if let Some(next) = &edit.profile {
+                    *profile = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.holes {
+                    *holes = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.constraints {
+                    *constraints = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = edit.height {
+                    *height = next;
+                    provided = true;
+                }
+                if let Some(next) = edit.operation {
+                    *operation = next;
+                    provided = true;
+                }
+                if !provided {
+                    return Err("no editable parameters were provided".to_string());
+                }
+                validate_extrude(*height)?;
+                *profile = normalize_constrained_profile(profile, constraints)?;
+                *holes = normalize_sketch_holes(profile, holes)?;
+            }
+            Self::Revolve {
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                axis,
+                angle_deg,
+            } => {
+                const ALLOWED: [&str; 8] = [
+                    "name",
+                    "plane",
+                    "profile",
+                    "holes",
+                    "constraints",
+                    "operation",
+                    "axis",
+                    "angle_deg",
+                ];
+                reject_disallowed(edit, "revolve", &ALLOWED)?;
+                let mut provided = false;
+                if let Some(next) = edit.plane {
+                    *plane = next;
+                    provided = true;
+                }
+                if let Some(next) = &edit.profile {
+                    *profile = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.holes {
+                    *holes = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.constraints {
+                    *constraints = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = edit.operation {
+                    *operation = next;
+                    provided = true;
+                }
+                if let Some(next) = edit.axis {
+                    *axis = next;
+                    provided = true;
+                }
+                if let Some(next) = edit.angle_deg {
+                    *angle_deg = next;
+                    provided = true;
+                }
+                if !provided {
+                    return Err("no editable parameters were provided".to_string());
+                }
+                let normalized = normalize_constrained_profile(profile, constraints)?;
+                let normalized_holes = normalize_sketch_holes(&normalized, holes)?;
+                validate_revolve(*plane, &normalized, *axis, *angle_deg)?;
+                for (index, hole) in normalized_holes.iter().enumerate() {
+                    validate_revolve(*plane, hole, *axis, *angle_deg)
+                        .map_err(|err| format!("hole {index}: {err}"))?;
+                }
+                *profile = normalized;
+                *holes = normalized_holes;
+            }
+            Self::Loft {
+                plane,
+                sections,
+                operation,
+                ruled,
+            } => {
+                const ALLOWED: [&str; 5] =
+                    ["name", "plane", "sections", "operation", "ruled"];
+                reject_disallowed(edit, "loft", &ALLOWED)?;
+                let mut provided = false;
+                if let Some(next) = edit.plane {
+                    *plane = next;
+                    provided = true;
+                }
+                if let Some(next) = &edit.sections {
+                    *sections = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = edit.operation {
+                    *operation = next;
+                    provided = true;
+                }
+                if let Some(next) = edit.ruled {
+                    *ruled = next;
+                    provided = true;
+                }
+                if !provided {
+                    return Err("no editable parameters were provided".to_string());
+                }
+                *sections = normalize_loft_sections(sections)?;
+            }
+            Self::PathSweep {
+                plane,
+                profile,
+                holes,
+                constraints,
+                path,
+                operation,
+                ruled,
+            } => {
+                const ALLOWED: [&str; 8] = [
+                    "name",
+                    "plane",
+                    "profile",
+                    "holes",
+                    "constraints",
+                    "path",
+                    "operation",
+                    "ruled",
+                ];
+                reject_disallowed(edit, "path_sweep", &ALLOWED)?;
+                let mut provided = false;
+                if let Some(next) = edit.plane {
+                    *plane = next;
+                    provided = true;
+                }
+                if let Some(next) = &edit.profile {
+                    *profile = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.holes {
+                    *holes = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.constraints {
+                    *constraints = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.path {
+                    *path = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = edit.operation {
+                    *operation = next;
+                    provided = true;
+                }
+                if let Some(next) = edit.ruled {
+                    *ruled = next;
+                    provided = true;
+                }
+                if !provided {
+                    return Err("no editable parameters were provided".to_string());
+                }
+                *profile = normalize_constrained_profile(profile, constraints)?;
+                *holes = normalize_sketch_holes(profile, holes)?;
+                *path = normalize_sketch_path(path)?;
             }
             Self::Import { .. } => {
                 return Err("import features cannot be edited".to_string());

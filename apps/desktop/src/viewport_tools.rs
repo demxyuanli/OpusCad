@@ -12,7 +12,7 @@ use harness_agent::{ApprovalDecision, ApprovalRequest, ToolExecutor};
 use harness_cad::{
     measure_shape, section_report, topology_report, BooleanOp, BooleanOperand, CadBuild,
     CadDocument, CadSpec, DocumentHistory, ExportFormat, FeatureEdit, FeatureTarget,
-    ImportFormat, MirrorPlane,
+    ImportFormat, LoftSection, MirrorPlane, Plane, RevolveAxis, SketchConstraint,
 };
 use harness_plugin::PluginRegistry;
 use harness_viz::{parse_display_mode, SceneId, ViewportHost};
@@ -307,6 +307,91 @@ impl ToolExecutor for ViewportTools {
         Ok((index, build))
     }
 
+    fn set_parameter(
+        &mut self,
+        name: &str,
+        expression: &str,
+    ) -> Result<(CadBuild, String), String> {
+        let mut next = self.current_document()?;
+        let value = next.set_parameter(name, expression)?;
+        let detail = harness_agent::tool_parameters::parameter_set_detail(
+            name, expression, value, &next,
+        );
+        let build = self.commit_and_present(next)?;
+        Ok((build, detail))
+    }
+
+    fn remove_parameter(&mut self, name: &str) -> Result<(CadBuild, String), String> {
+        let mut next = self.current_document()?;
+        next.remove_parameter(name)?;
+        let detail = harness_agent::tool_parameters::parameter_delete_detail(name, &next);
+        let build = self.commit_and_present(next)?;
+        Ok((build, detail))
+    }
+
+    fn list_parameters(&self) -> Result<String, String> {
+        let document = self.current_document()?;
+        Ok(harness_agent::tool_parameters::parameters_report(&document))
+    }
+
+    fn bind_feature_parameter(
+        &mut self,
+        target: &FeatureTarget,
+        parameter: &str,
+        expression: &str,
+    ) -> Result<(CadBuild, String), String> {
+        let parameter = parameter.trim();
+        let mut next = self.current_document()?;
+        let index = next.bind_feature_parameter(target, parameter, expression)?;
+        let feature_id = next
+            .feature_ids()
+            .get(index - 1)
+            .cloned()
+            .unwrap_or_default();
+        let value = harness_agent::tool_parameters::binding_value(expression, &next)?;
+        let detail = harness_agent::tool_parameters::binding_change_detail(
+            index, &feature_id, parameter, expression.trim(), value, &next,
+        );
+        let build = self.commit_and_present(next)?;
+        Ok((build, detail))
+    }
+
+    fn unbind_feature_parameter(
+        &mut self,
+        target: &FeatureTarget,
+        parameter: &str,
+    ) -> Result<(CadBuild, String), String> {
+        let parameter = parameter.trim();
+        let mut next = self.current_document()?;
+        let index = next.resolve_feature(target)?;
+        let feature_id = next
+            .feature_ids()
+            .get(index - 1)
+            .cloned()
+            .unwrap_or_default();
+        let value = match next
+            .bindings()
+            .iter()
+            .find(|item| item.feature == feature_id && item.parameter == parameter)
+        {
+            Some(binding) => harness_cad::expr::evaluate(
+                &binding.expression,
+                next.parameter_values(),
+            )?,
+            None => {
+                return Err(format!(
+                    "feature {feature_id} parameter '{parameter}' is not bound"
+                ));
+            }
+        };
+        next.unbind_feature_parameter(target, parameter)?;
+        let detail = harness_agent::tool_parameters::unbind_detail(
+            index, &feature_id, parameter, value, &next,
+        );
+        let build = self.commit_and_present(next)?;
+        Ok((build, detail))
+    }
+
     fn build_wedge(
         &mut self,
         dx: f64,
@@ -316,6 +401,96 @@ impl ToolExecutor for ViewportTools {
         deflection: f64,
     ) -> Result<CadBuild, String> {
         let document = CadDocument::from_wedge(dx, dy, dz, ltx, deflection)?;
+        self.commit_and_present(document)
+    }
+
+    fn extrude(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        operation: BooleanOp,
+        height: f64,
+        deflection: f64,
+    ) -> Result<CadBuild, String> {
+        if let Some(mut document) = self.documents.current()? {
+            document.apply_extrude_with(plane, profile, holes, constraints, operation, height)?;
+            return self.commit_and_present(document);
+        }
+        let document = CadDocument::from_extrude_with(
+            plane, profile, holes, constraints, operation, height, deflection,
+        )?;
+        self.commit_and_present(document)
+    }
+
+    fn revolve(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        operation: BooleanOp,
+        axis: RevolveAxis,
+        angle_deg: f64,
+        deflection: f64,
+    ) -> Result<CadBuild, String> {
+        if let Some(mut document) = self.documents.current()? {
+            document.apply_revolve_with(
+                plane, profile, holes, constraints, operation, axis, angle_deg,
+            )?;
+            return self.commit_and_present(document);
+        }
+        let document = CadDocument::from_revolve_with(
+            plane,
+            profile,
+            holes,
+            constraints,
+            operation,
+            axis,
+            angle_deg,
+            deflection,
+        )?;
+        self.commit_and_present(document)
+    }
+
+    fn loft(
+        &mut self,
+        plane: Plane,
+        sections: Vec<LoftSection>,
+        operation: BooleanOp,
+        ruled: bool,
+        deflection: f64,
+    ) -> Result<CadBuild, String> {
+        if let Some(mut document) = self.documents.current()? {
+            document.apply_loft_with(plane, sections, operation, ruled)?;
+            return self.commit_and_present(document);
+        }
+        let document =
+            CadDocument::from_loft_with(plane, sections, operation, ruled, deflection)?;
+        self.commit_and_present(document)
+    }
+
+    fn path_sweep(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        path: Vec<[f64; 2]>,
+        operation: BooleanOp,
+        ruled: bool,
+        deflection: f64,
+    ) -> Result<CadBuild, String> {
+        if let Some(mut document) = self.documents.current()? {
+            document.apply_path_sweep(
+                plane, profile, holes, constraints, path, operation, ruled,
+            )?;
+            return self.commit_and_present(document);
+        }
+        let document = CadDocument::from_path_sweep_with(
+            plane, profile, holes, constraints, path, operation, ruled, deflection,
+        )?;
         self.commit_and_present(document)
     }
 

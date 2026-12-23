@@ -1,63 +1,50 @@
-.thought-card {
-  border-radius: var(--radius-md);
-  border: 1px dashed var(--border-strong);
-  background: transparent;
-  overflow: hidden;
+/* Assistant prose, reasoning disclosure, and session header controls. */
+.entry-assistant .row-title {
+  color: var(--text);
 }
 
-.thought-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
+.assistant-body {
+  margin-top: var(--space-0);
+  color: var(--text-soft);
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.thought-summary::-webkit-details-marker {
-  display: none;
+.entry-assistant.status-error .assistant-body {
+  color: var(--danger-ink);
 }
 
-.thought-glyph {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  font-family: var(--mono);
-  font-size: calc(12px * var(--font-scale));
-  color: var(--accent-ink);
-  background: rgba(var(--accent-rgb), 0.14);
+.entry-assistant.status-streaming .assistant-body {
+  color: var(--text);
 }
 
-.thought-title {
-  font-size: calc(10.5px * var(--font-scale));
-  font-weight: 500;
-  color: var(--muted);
+.entry-thought .row-title {
+  font-weight: var(--weight-medium);
+  color: var(--text-soft);
 }
 
 .thought-body {
-  padding: 0 10px 9px 36px;
-  max-height: 240px;
+  padding: var(--space-1) 0 var(--space-0);
+  max-height: var(--thought-max-height);
   overflow-y: auto;
-  color: var(--faint);
-  font-size: calc(11.5px * var(--font-scale));
-  line-height: 1.55;
+  color: var(--muted);
+  font-size: var(--text-digest);
+  line-height: var(--leading-prose);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .stream-caret {
   display: inline-block;
-  width: 6px;
-  height: 12px;
-  margin-left: 3px;
-  vertical-align: -2px;
-  border-radius: 1px;
+  width: var(--mark-size);
+  height: var(--space-3);
+  margin-left: var(--space-0);
+  vertical-align: calc(var(--space-0) * -1);
+  border-radius: var(--radius-xs);
   background: var(--accent);
-  animation: caret-blink 1s steps(2, start) infinite;
+  animation: caret-blink var(--caret-duration) steps(2, start) infinite;
 }
 
 @keyframes caret-blink {
@@ -66,37 +53,9 @@
   }
 }
 
-.entry-assistant.status-streaming .assistant-body {
-  color: var(--text);
-}
-
-.status-badge.status-streaming {
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-  animation: badge-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes badge-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.6;
-  }
-}
-
-.tool-card.status-running .tool-glyph {
-  animation: tool-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes tool-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0);
-  }
-  50% {
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.24);
+@media (prefers-reduced-motion: reduce) {
+  .stream-caret {
+    animation: none;
   }
 }
 
@@ -110,128 +69,51 @@
 .agent-header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   flex: none;
 }
 
 .agent-mode-select {
-  height: 24px;
-  padding: 0 7px;
+  height: var(--icon-button);
+  padding: 0 var(--space-2);
   font-family: var(--mono);
-  font-size: calc(10px * var(--font-scale));
+  font-size: var(--text-meta);
 }
 
-.agent-export-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--panel-2);
+.agent-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: var(--icon-button);
+  height: var(--icon-button);
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: var(--rail-width) solid var(--border);
+  background: transparent;
   color: var(--text-soft);
-  font-family: var(--mono);
-  font-size: calc(10px * var(--font-scale));
   cursor: pointer;
-  white-space: nowrap;
 }
 
-.agent-export-button:hover:not(:disabled) {
+.agent-icon-button:hover:not(:disabled) {
   border-color: var(--border-strong);
   color: var(--text);
 }
 
-.agent-export-button:disabled {
-  opacity: 0.55;
+.agent-icon-button:disabled {
+  opacity: var(--control-disabled);
   cursor: default;
 }
 
 .checkpoint-rewind {
   flex: none;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
+  height: var(--chip-height-sm);
+  padding: 0 var(--space-1);
+  border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: calc(9.5px * var(--font-scale));
+  font-size: var(--text-meta);
   cursor: pointer;
 }
 
 .checkpoint-rewind:hover {
   color: var(--accent-ink-strong);
-  border-color: rgba(var(--accent-rgb), 0.45);
-  background: var(--accent-soft);
-}
-
-.plan-pending-note {
-  margin-bottom: 8px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(var(--amber-rgb), 0.32);
-  background: rgba(var(--amber-rgb), 0.09);
-  color: var(--text-soft);
-  font-size: calc(11px * var(--font-scale));
-  line-height: 1.45;
-}
-
-.plan-actions {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px solid var(--border);
-}
-
-.plan-confirm,
-.plan-reject {
-  height: 26px;
-  padding: 0 11px;
-  border-radius: var(--radius-sm);
-  font-size: calc(11px * var(--font-scale));
-  cursor: pointer;
-}
-
-.plan-confirm {
-  border: 1px solid rgba(var(--accent-rgb), 0.55);
-  background: var(--accent);
-  color: var(--accent-on);
-}
-
-.plan-confirm:disabled,
-.plan-reject:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.plan-reject {
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--text-soft);
-}
-
-.tool-hints {
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(var(--amber-rgb), 0.28);
-  background: rgba(var(--amber-rgb), 0.07);
-  font-size: calc(10.5px * var(--font-scale));
-  color: var(--text-soft);
-}
-
-.tool-hints ul {
-  margin: 0;
-  padding-left: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.tool-docs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
 }

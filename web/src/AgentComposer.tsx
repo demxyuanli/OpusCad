@@ -7,6 +7,7 @@ type AgentComposerProps = {
   prompt: string;
   sending: boolean;
   activeCheckpoint: string;
+  showFoot: boolean;
   onPromptChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -16,6 +17,7 @@ export default function AgentComposer({
   prompt,
   sending,
   activeCheckpoint,
+  showFoot,
   onPromptChange,
   onSubmit,
   onKeyDown,
@@ -35,9 +37,14 @@ export default function AgentComposer({
         />
         <div className="composer-bar">
           <div className="composer-hints">
-            <span className="composer-chip">{t("composer.geometry")}</span>
-            <span className="composer-chip">{t("composer.viewport")}</span>
-            <span className="composer-chip">{t("composer.loop")}</span>
+            {activeCheckpoint ? (
+              <span className="checkpoint-chip" title={t("timeline.checkpointActive", { id: activeCheckpoint })}>
+                {activeCheckpoint}
+              </span>
+            ) : null}
+            <span className="composer-hint">
+              {t("composer.geometry")} · {t("composer.viewport")} · {t("composer.loop")}
+            </span>
           </div>
           <button
             type="submit"
@@ -49,13 +56,7 @@ export default function AgentComposer({
           </button>
         </div>
       </form>
-      {activeCheckpoint ? (
-        <div className="agent-checkpoint">
-          <span className="checkpoint-chip">{activeCheckpoint}</span>
-          <span>{t("timeline.checkpointActive", { id: activeCheckpoint })}</span>
-        </div>
-      ) : null}
-      <div className="agent-foot">{t("app.foot")}</div>
+      {showFoot ? <div className="agent-foot">{t("app.foot")}</div> : null}
     </>
   );
 }

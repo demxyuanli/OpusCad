@@ -14,11 +14,39 @@ impl ViewportApp {
         reply: Sender<Result<CaptureFrame, String>>,
     ) {
         let attempted = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let (requests, dcs) = {
+                let Some(engine) = self.engine.as_mut() else {
+                    return Err("viewport engine is not ready".to_string());
+                };
+                let saved_size = engine
+                    .renderer
+                    .as_ref()
+                    .map(|r| (r.config.width, r.config.height));
+                match saved_size {
+                    Some((sw, sh)) if sw != width || sh != height => {
+                        // Re-evaluate camera projections at the capture aspect so
+                        // draw-call matrices match the offscreen target.
+                        engine.resize(width, height);
+                        engine.render();
+                        let requests = engine.take_refinement_requests();
+                        let dcs = engine.draw_calls().to_vec();
+                        engine.resize(sw, sh);
+                        (requests, dcs)
+                    }
+                    _ => {
+                        engine.render();
+                        (engine.take_refinement_requests(), engine.draw_calls().to_vec())
+                    }
+                }
+            };
+            if !requests.is_empty() {
+                if let Some(worker) = self.cad_refiner.as_ref() {
+                    worker.dispatch(requests);
+                }
+            }
             let Some(engine) = self.engine.as_mut() else {
                 return Err("viewport engine is not ready".to_string());
             };
-            engine.render();
-            let dcs = engine.draw_calls().to_vec();
             let Some(renderer) = engine.renderer.as_mut() else {
                 return Err("viewport renderer is not ready".to_string());
             };

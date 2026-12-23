@@ -100,9 +100,9 @@ graph TD
 │   ├── harness-agent/              Agent 循环与工具系统
 │   │   └── src/{lib,runner,tools,tool_defs,tool_args,policy,session,intent,intent_edit,local_provider,text_tool_calls,persistence,session_store,session_db}.rs (+ intent/{spec,lexer,intro}.rs, session_db/migrate.rs)
 │   ├── harness-cad/                B-Rep 几何内核桥接
-│   │   └── src/{lib,spec,model,verify,feature,document,io}.rs (+ document/replay/shell.rs)
+│   │   └── src/{lib,spec,model,verify,feature,document,io,expr,parameters,query,sketch}.rs (+ document/replay/{shell,sketch,loft}.rs)
 │   ├── harness-eval/               无头评测与回归基准
-│   │   └── src/{lib,main,executor,provider,scenarios,verification,report}.rs (+ verification/{helpers,envelopes,features,viewport}.rs, scenarios_ext/{plans,features,tools}.rs)
+│   │   └── src/{lib,main,executor,provider,scenarios,verification,report,parameter_scenarios,sketch_scenarios,advanced_sketch_scenarios}.rs (+ verification/{helpers,envelopes,features,viewport}.rs, scenarios_ext/{plans,features,tools}.rs)
 │   └── harness-viz/                渲染引擎桥接
 │       └── src/{lib,viewport,platform,scenes,cad,display}.rs (+ viewport/render/{sync,capture}.rs)
 ├── apps/desktop/                   Tauri v2 桌面宿主
@@ -181,6 +181,12 @@ graph TD
 { "op": "boolean", "operation": "cut", "operand": { "spec": { ... }, "translate": [2, 1.5, 0], "rotate_deg": [0, 0, 0] } }
 { "op": "transform", "translate": [1, 0, 0], "rotate_deg": [0, 0, 45] }
 { "op": "fillet", "radius": 0.2, "edges": [0] }
+{ "op": "extrude", "plane": "xy", "profile": [[0, 0], [4, 0], [4, 3], [0, 3]], "height": 2 }
+{ "op": "extrude", "plane": "xy", "profile": [[0, 0], [4, 0], [4, 4], [0, 4]], "holes": [[[1, 1], [3, 1], [3, 3], [1, 3]]], "operation": "cut", "height": 2 }
+{ "op": "revolve", "plane": "xy", "profile": [[0, 1], [2, 1], [2, 3], [0, 3]], "axis": "x", "angle_deg": 360 }
+{ "op": "extrude", "plane": "xy", "profile": [[0, 0], [4.2, 0.3], [3.8, 2.8], [0.1, 3.1]], "constraints": [{ "kind": "parallel", "edge_a": 0, "edge_b": 2 }, { "kind": "length", "edge": 0, "value": 4 }], "height": 2 }
+{ "op": "loft", "plane": "xy", "sections": [{ "offset": 0, "profile": [[0, 0], [2, 0], [2, 2], [0, 2]] }, { "offset": 2, "profile": [[0, 0], [4, 0], [4, 4], [0, 4]] }], "ruled": true }
+{ "op": "path_sweep", "plane": "xy", "profile": [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]], "path": [[0, 0], [4, 0]], "operation": "fuse" }
 { "op": "import", "label": "STEP a3n00 (part)", "source": "occt-exchange: STEPControl_Reader", "kind": "step_import", "title": "STEP Model", "path": "imports/a3n00.stp", "format": "step" }
 ```
 
@@ -188,6 +194,8 @@ graph TD
 - `BooleanOperand::shape()`：校验规格、构建基形状，再按 `translate` / `rotate_deg` 应用 `transformed_copy`；`describe()` 生成定位描述。
 - 变换合成顺序：`build_transform` 按 **X → Y → Z** 依次左乘旋转（`GpTrsf::multiply`），最后设置平移分量；所有数值必须有限。
 - `Feature::Fillet { radius, edges }`：`validate_fillet(radius, edges)` 要求半径有限且为正、边索引列表非空、索引互不重复；重放时调用 `occt_topo::fillet_edge::fillet_edge_chain(&shape, edges, radius)`，结果必须包含面；元数据 `kind = "fillet"`、`title = "Fillet"`、`source = "dogs: BRepFilletAPI_MakeFillet"`，标签追加 ` (fillet r={radius:.2})`。`edges` 使用 0-based 边索引；`#[serde(default)]` 兼容缺省为空列表后由校验拒绝。
+- `Feature::Extrude { plane, profile, holes, constraints, operation, height }` / `Feature::Revolve { plane, profile, holes, constraints, operation, axis, angle_deg }`：`Plane::{Xy, Yz, Zx}` 定义原点草图平面与有序本地二维轴 `(X,Y)` / `(Y,Z)` / `(Z,X)`；`RevolveAxis::{X, Y, Z}` 必须与草图平面共面。`normalize_sketch_profile` 校验点数 3–256、坐标有限、去除重复闭合点、拒绝相邻重合顶点，并以鞋带公式保证面积非零。`normalize_sketch_holes` 校验最多 16 个内孔闭环（含外轮廓总点数 ≤ 1024），每个孔独立规范化，且顶点与边中点严格位于外轮廓内部、孔之间不重叠或相接；`holes` 缺省为空、`operation` 缺省为 `fuse`（序列化时省略默认值，兼容旧 v5 工程）。拉伸要求 `height` 有限且非零，经 `make_prism_solid_from_profile2d(&GpPln, &[GpPnt2d], &GpVec)` 生成外实体，再逐个对内孔拉伸体执行布尔差集（`BoolOp::Cut`）；旋转要求 `angle_deg ∈ (0, 360]` 且外轮廓与每个内孔均位于轴同一侧，经 `make_revol_solid_from_profile2d(&GpPln, &[GpPnt2d], &GpAx1, angle_deg.to_radians())` 生成实体并逐个对内孔旋转体布尔差集。元数据 `kind = "extrude"` / `"revolve"`，基础标签保持 `"Extrude {n}-pt profile h={height:.2} on {plane}"` / `"Revolve {n}-pt profile {angle_deg:.1} deg around {axis} on {plane}"`，存在内孔时追加 ` with {k} hole(s)`，非 `fuse` 时追加 ` ({operation})`；两者可作为首特征（仅允许 `fuse`）或后续特征按 `operation` 与活动实体执行 `fuse` / `cut` / `common`。
+- `Feature::Loft { plane, sections, operation, ruled }` 与 `Feature::PathSweep { plane, profile, holes, constraints, path, operation, ruled }`：`LoftSection { offset, profile, holes }` 中偏移必须严格递增（2–32 个截面）、轮廓点数与绕向一致、内孔数量/每孔点数跨截面一致；`PathSweep` 的 `path` 为 2–64 点开放折线，截面坐标 `[a, b]` 相对路径站点映射为初始切线左法向与平面法向。两者经 `BRepOffsetAPI_ThruSections` 构建外实体、逐孔布尔差集，并支持 `fuse` / `cut` / `common` 与 `ruled`；`SketchConstraint`（见 16.14）用于 `Extrude` / `Revolve` / `PathSweep` 外轮廓求解。
 - `Feature::apply_edit(&mut self, edit)`：
   - `Primitive`：仅接受尺寸字段，拒绝 operation/operand_kind/translate/rotate_deg/edges；
   - `Boolean`：可改 `operation`；改 `operand_kind` 时若类型变化则以 `CadSpec::for_kind` 重置操作数规格并保留 deflection；可改操作数尺寸、`translate`、`rotate_deg`；校验有限性、规格与变换；
@@ -195,10 +203,10 @@ graph TD
   - `Fillet`：可改 `radius` / `edges`（均保留旧值作为默认），编辑后调用 `validate_fillet` 校验；
   - `Import`：返回 `import features cannot be edited`。
 - `Feature::kind()` / `label()` / `editable()`：`editable = !Import`，用于历史列表展示。
-- `FeatureEdit`：可选字段补丁结构（`operation`、`operand_kind`、8 个尺寸字段、`translate`、`rotate_deg`、`radius`、`edges`），`is_empty()` 用于拒绝空编辑。
-- `HistoryFeature { index, kind, label, editable, detail: Option<Feature> }` 与 `DocumentHistory { can_undo, can_redo, features }` 为历史状态传输对象；`detail` 携带特征的完整序列化结构，供前端特征树表单回填 primitive 规格、boolean 运算/操作数、transform 平移旋转、fillet 半径/边列表与 import 只读信息。
+- `FeatureEdit`：可选字段补丁结构（`name`、`operation`、`operand_kind`、8 个尺寸字段、`translate`、`rotate_deg`、`edges`、`distance`、`thickness`、`opening_faces`、`count`、`steps`、`ltx`、`keep_original`、`plane`、`profile`、`holes`、`axis`、`angle_deg`），`is_empty()` / `provided_fields()` 用于拒绝空编辑与字段校验。`extrude` 可编辑 `plane` / `profile` / `holes` / `operation` / `height`，`revolve` 可编辑 `plane` / `profile` / `holes` / `operation` / `axis` / `angle_deg`；编辑轮廓或内孔后重新规范化并校验内孔包含关系，`holes: []` 可清空内孔。
+- `HistoryFeature { index, id, name, kind, label, editable, detail: Option<Feature> }` 与 `DocumentHistory { can_undo, can_redo, features, parameters, bindings }` 为历史状态传输对象；`detail` 携带特征的完整序列化结构，供前端特征树表单回填 primitive 规格、boolean 运算/操作数、transform 平移旋转、fillet 半径/边列表与 import 只读信息；`parameters`（`ParameterInfo { name, expression, value }`）与 `bindings`（`ParameterBinding { feature, parameter, expression }`）为空时省略序列化字段。
 - `Feature` v3 扩展：`Wedge`、`Chamfer`、`Shell`、`Pattern`、`Mirror`、`Sweep` 与稳定 `FeatureId`（`F-nnn`）/ 名称元数据。`FeatureTarget { Index, Id, Name }` 支持按索引、ID 或名称编辑；`feature_edit` 仅提供 `name` 时重命名。
-- `ProjectFile { format, version, deflection, features, feature_ids, feature_names, next_feature_id }`，常量 `PROJECT_FORMAT = "3dexplorer-cad-project"`、`PROJECT_VERSION = 3`、`MIN_PROJECT_VERSION = 1`；`ProjectInfo { path, bytes, feature_count }`。加载接受 v1/v2/v3，缺失的 ID/名称自动补齐，保存统一写 v3。
+- `ProjectFile { format, version, deflection, features, feature_ids, feature_names, next_feature_id, parameters, bindings }`，常量 `PROJECT_FORMAT = "3dexplorer-cad-project"`、`PROJECT_VERSION = 5`、`MIN_PROJECT_VERSION = 1`；`ProjectInfo { path, bytes, feature_count }`。加载接受 v1/v2/v3/v4/v5（缺失的 `parameters`/`bindings`/ID/名称自动补齐），保存统一写 v5。
 
 ### 4.5 参数化文档（`document.rs`）
 
@@ -206,14 +214,26 @@ graph TD
 
 ```text
 CadDocument {
-    features: Vec<Feature>,   // 单一事实来源
+    features: Vec<Feature>,          // 原始特征列表（字面量维度）
+    resolved_features: Vec<Feature>, // 应用参数绑定后的特征列表（重放输入）
+    feature_ids: Vec<String>,        // 稳定 FeatureId（F-nnn）
+    feature_names: Vec<Option<String>>,
+    next_feature_id: u32,
+    parameters: Vec<ParameterDef>,   // 命名参数定义
+    bindings: Vec<ParameterBinding>, // 特征参数绑定（标量/向量分量/整数/旋转轴）
+    parameter_values: BTreeMap<String, f64>, // 拓扑求值结果
     deflection: f64,
-    base_shape: TopoShape,    // 首特征基形状（导入文档用于编辑时缓存）
-    shape: TopoShape,         // 重放结果
-    spec: CadSpec,            // 元数据参数（导入文档为带 deflection 的 Box 基规格）
+    base_shape: TopoShape,           // 首特征基形状（导入文档用于编辑时缓存）
+    shape: TopoShape,                // 重放结果
+    spec: CadSpec,                   // 元数据参数（导入文档为带 deflection 的 Box 基规格）
     meta: BuildMeta { kind, title, source, label }
 }
 ```
+
+**参数求值与绑定解析（`from_features` / `apply_state`）**：
+
+1. `evaluate_parameters(&parameters)`：校验参数名/表达式并拓扑求值，检测循环与未知引用。
+2. `resolve_bound_features(&features, &feature_ids, &bindings, &parameter_values)`：按绑定的稳定 `FeatureId` 定位特征槽位，逐项经 `binding_edit` 将求值结果写入标量、向量分量（保留其余分量字面量）、整数或旋转轴字段并应用到特征克隆，再执行重放；任一绑定错误或重放失败都不修改 `CadDocument`。
 
 **重放算法 `replay(features, deflection, import_root, cached_import_shape)`**：
 
@@ -221,12 +241,16 @@ CadDocument {
 2. 处理首特征：
    - `Primitive`：校验规格 → `shape_from_spec` → 必需有面；元数据取自规格。
    - `Import`：若提供 `cached_import_shape` 直接复用（编辑场景）；否则要求特征带 `path` 与 `import_root`，`resolve_relative_import` 禁止绝对路径与 `..`/根/前缀，检查文件存在，按可选 `format`（或扩展名推断）解析并导入。
-   - 其他类型：`the first feature must be a primitive or an import`。
+   - `Extrude` / `Revolve`：要求 `operation == fuse`（否则提示仅 `fuse` 可作为首特征）；先规范化轮廓并求解 `constraints`，再校验内孔/尺寸/轴/角度，经 dogs 平面拉伸或旋转生成外实体并逐个减去内孔实体；元数据取自对应特征。
+   - `Loft` / `PathSweep`：要求首特征为 `fuse`；规范化并校验截面/路径/内孔/约束，经 `BRepOffsetAPI_ThruSections` 构建外实体并逐孔布尔差集；元数据 `kind = "loft"` / `"path_sweep"`。
+   - 其他类型：`the first feature must be a primitive, wedge, extrude, revolve, loft, path_sweep, or an import`。
 3. 依次处理 `features[1..]`：
    - `Primitive` / `Import`：不允许出现在首特征之后。
    - `Boolean`：构建操作数形状 → `boolean(&shape, &tool, op.to_occt(), 1e-6)`；结果面无面时报错提示操作数可能不相交；更新形状与元数据：`kind = boolean_{op}`、`title = op.title()`、`source = op.source()`、`label = "{base_label} {symbol} {operand.describe()}"`。
    - `Transform`：拒绝全零变换 → `build_transform` → `transformed_copy` → 必需有面；元数据标签追加 ` (transformed)`。
    - `Fillet`：`validate_fillet` → `fillet_edge_chain` → 必需有面；元数据 `kind = "fillet"`、`label = "{label} (fillet r={radius:.2})"`。
+    - `Extrude` / `Revolve`：先求解草图约束再构建草图实体（含内孔差集），后按 `operation` 与活动实体执行布尔运算：`fuse` 走 `fuse_copy`，`cut` / `common` 走 `boolean(..., op.to_occt(), 1e-6)` 且空结果报错提示草图未与活动实体相交；必需有面；元数据标签在 `fuse` 时追加 ` (extrude h={height:.2})` / ` (revolve {angle_deg:.1} deg around {axis})`，非 `fuse` 时追加 ` (extrude {operation} h={height:.2})` / ` (revolve {operation} {angle_deg:.1} deg around {axis})`，`source` 追加对应 `BooleanOp::source()`。
+    - `Loft` / `PathSweep`：构建放样或路径扫掠实体（含约束求解与内孔差集），按 `operation` 与活动实体执行 `fuse` / `cut` / `common`，元数据标签追加 `(loft)` / `(loft {operation})` 或 `(path_sweep)` / `(path_sweep {operation})`，`source` 标注 `BRepOffsetAPI_ThruSections`。
 4. 任何步骤错误统一以 `feature {position} ({feature.label()}): {message}` 包装后返回；调用方状态不变，实现**原子回滚**。
 5. 返回 `Replayed { base_shape, shape, spec, meta }`，并写入 `spec.deflection = deflection`。
 
@@ -236,16 +260,28 @@ CadDocument {
 | --- | --- |
 | `from_spec(spec)` | 以单个 `Primitive` 特征创建文档（使用 `spec.deflection`）。 |
 | `from_import(imported, deflection, stored_path, format)` | 以单个 `Import` 特征创建文档，使用已解析形状作为缓存基形状。 |
-| `from_project(project, import_root)` | 校验格式与版本范围（`1 <= version <= 2`）后重放特征；导入特征从 `import_root` 解析。 |
-| `to_project()` / `save_project(path)` | 序列化 JSON（pretty + 末尾换行），自动建父目录，返回 `ProjectInfo`。 |
+| `from_extrude(plane, profile, height, deflection)` / `from_revolve(plane, profile, axis, angle_deg, deflection)` / `from_loft(plane, sections, deflection)` / `from_path_sweep(plane, profile, path, deflection)` | 规范化并校验草图轮廓/约束/截面/路径，以单个特征（默认 `fuse`、无内孔）创建文档；`*_with` 变体额外接受 `holes`、`constraints`、`operation` 与 `ruled`（首特征仅允许 `fuse`）。 |
+| `from_project(project, import_root)` | 校验格式与版本范围（`1 <= version <= 5`）后求值参数、解析绑定并重放特征；导入特征从 `import_root` 解析。 |
+| `to_project()` / `save_project(path)` | 序列化 JSON（pretty + 末尾换行，写入 `version = 5` 与参数/绑定），自动建父目录，返回 `ProjectInfo`。 |
 | `load_project(path, import_root)` | 读取 JSON → `from_project`，错误包含文件路径上下文。 |
-| `apply_boolean(op, operand)` / `apply_transform(t, r)` / `apply_fillet(radius, edges)` | 克隆特征列表、追加特征后调用 `replace_features`，失败时原文档不变。 |
-| `edit_feature(index, edit)` | 校验 1-based 索引与空补丁；克隆特征、`apply_edit`（错误附 `feature {index} ({label})`）、`replace_features`；失败时原文档不变。 |
-| `replace_features(features)` | 若首特征为 `Import`，携带 `self.base_shape` 作为缓存基形状重放，成功后才覆盖所有字段。 |
-| `features()` / `deflection()` / `spec()` / `meta()` / `shape()` | 只读访问。 |
+| `apply_boolean(op, operand)` / `apply_transform(t, r)` / `apply_fillet(radius, edges)` / `apply_extrude(plane, profile, height)` / `apply_revolve(plane, profile, axis, angle_deg)` / `apply_loft(plane, sections, ruled)` / `apply_path_sweep(...)` / `apply_extrude_with(...)` / `apply_revolve_with(...)` / `apply_loft_with(...)` | 克隆特征列表、追加特征后调用 `replace_features`，失败时原文档不变；`*_with` 变体校验约束/内孔/截面/路径与操作类型。 |
+| `edit_feature(index, edit)` | 校验 1-based 索引与空补丁；已绑定参数拒绝 `feature_edit`（`translate` / `rotate_deg` 复合编辑同时检查对应 `translate_*` / `rotate_*` 绑定）并提示改参数或先解绑；克隆特征、`apply_edit`（错误附 `feature {index} ({label})`）、`replace_features`；失败时原文档不变。 |
+| `set_parameter(name, expression)` | 校验名称/表达式（最多 64 个），新增或更新参数后调用 `apply_state` 重新求值、解析绑定并重放，返回该参数求值结果；失败时原文档不变。 |
+| `remove_parameter(name)` | 拒绝删除被其他参数或特征绑定引用的参数，否则删除并原子重放。 |
+| `bind_feature_parameter(target, parameter, expression)` | 按 `FeatureTarget` 定位特征，校验参数属于 21 项 `BINDABLE_PARAMETERS` 或动态 `constraint_<1-based index>_value`（最多 128 个绑定）及特征是否接受该参数，新增/替换绑定并原子重放，返回 1-based 特征索引。 |
+| `unbind_feature_parameter(target, parameter)` | 求值当前绑定表达式并经 `binding_edit` 以 `FeatureEdit` 冻结为特征字面量（向量分量仅冻结该分量，约束绑定冻结目标约束尺寸），移除绑定后原子重放。 |
+| `replace_features(features)` | 保留现有参数/绑定；若首特征为 `Import`，携带 `self.base_shape` 作为缓存基形状重放，成功后才覆盖所有字段。 |
+| `features()` / `resolved_features()` / `parameters()` / `bindings()` / `parameter_values()` / `parameter_infos()` / `deflection()` / `spec()` / `meta()` / `shape()` | 只读访问。 |
 | `history_entries()` | 映射为 `Vec<HistoryFeature>`，每条附带 `detail: Some(feature.clone())`。 |
 | `to_build()` | `build_from_shape(&self.shape, &self.spec, self.meta.clone())` 生成可呈现的 `CadBuild`（含重新三角化、指标与验证）。 |
 | `export(format, path, deflection)` | 委托 `io::export_shape`。 |
+
+### 4.5.1 参数表达式与依赖图（`expr.rs` / `parameters.rs` / `document/parameters.rs`）
+
+- **表达式求值 `expr.rs`**：零依赖词法分析 + 递归下降解析，表达式长度上限 `MAX_EXPRESSION_LEN = 256`；支持十进制/科学计数法数值、标识符、`+ - * / ^`（`^` 右结合、一元负号）、括号与函数调用逗号；优先级：加减 < 乘除 < 一元负号 < 幂；常量 `pi`；内置函数 `sqrt`、`abs`、`sin`、`cos`、`tan`、`floor`、`ceil`、`round`、`min`、`max`、`pow`（`pow` 恰 2 参数，`min`/`max` 至少 1 参数，其余恰 1 参数）；保留标识符（`pi` 与函数名）不允许作为参数名；除法除零、负数开方/非正数对数、函数定义域与结果非有限值均返回明确错误。公共 API：`validate(expr)`、`identifiers(expr) -> BTreeSet<String>`、`evaluate(expr, &BTreeMap<String, f64>) -> Result<f64, String>`。
+- **参数与绑定 `parameters.rs`**：`ParameterDef { name, expression }`、`ParameterBinding { feature, parameter, expression }`、`ParameterInfo { name, expression, value }`；常量分组 `SCALAR_PARAMETERS`（12 项，含 `angle_deg`）、`VECTOR_PARAMETERS`（6 项：`translate_x/y/z`、`rotate_x/y/z`）、`INTEGER_PARAMETERS`（`count`、`steps`）、`AXIS_PARAMETERS`（`axis`）与合并的 `BINDABLE_PARAMETERS`（21 项），以及动态约束绑定 `constraint_<1-based index>_value`（`is_bindable_parameter` 同时接受两类名称），以及 `MAX_PARAMETERS = 64`、`MAX_BINDINGS = 128`、`MAX_PARAMETER_NAME_LEN = 32`。参数名须以字母或下划线开头、仅含 ASCII 字母数字与下划线且非保留标识符；`evaluate_parameters` 基于 `expr::identifiers` 构建依赖图，使用三态 DFS（0 未访问 / 1 访问中 / 2 已完成）检测循环并输出完整环路 `parameter cycle detected: a -> b -> a`，按拓扑顺序求值；未知参数引用、重复定义与数量上限返回明确错误。`resolve_bound_features` 校验绑定数量、目标特征存在、参数属于 `BINDABLE_PARAMETERS` 且表达式合法，逐项经 `binding_edit` 生成 `FeatureEdit` 并调用 `Feature::apply_edit`，返回解析后的特征克隆供重放。`binding_edit` 对向量分量从当前特征提取 `translate` 或 `rotate_deg`（`Boolean` 操作数、`Transform`、`Pattern`、`Sweep` 支持），仅替换目标索引后写入补丁；对 `constraint_N_value` 克隆特征约束列表，经 `binding_constraints` 仅替换第 N 个 dimensional 约束的目标值（非 dimensional 约束或越界索引返回明确错误）；`integer_binding_value` 要求有限值且与最近整数误差 ≤ `1e-9`，否则返回 `binding parameter '{parameter}' must evaluate to an integer, got {value}`；`axis_binding_value` 将 1/2/3 映射为 `RevolveAxis::X/Y/Z`，其余返回 `revolve axis binding must evaluate to 1 (x), 2 (y), or 3 (z), got {value}`。
+- **文档参数操作 `document/parameters.rs`**：`set_parameter` / `remove_parameter` / `bind_feature_parameter` / `unbind_feature_parameter` 均克隆当前状态构造下一状态并调用 `apply_state`；参数删除检查其他参数与绑定的 `expr::identifiers` 引用；解绑时通过 `expr::evaluate(&binding.expression, &self.parameter_values)` 求值并经 `binding_edit` 写入特征字面量（保留向量其余分量）；任何失败不改变原 `CadDocument`。
+- **`FeatureEdit` 绑定保护（`document/ops.rs`）**：`edit_feature_at` 在应用补丁前检查绑定表，若编辑包含已绑定字段则返回 `feature {index}: parameter '{field}' is bound to expression '{expr}'; edit the parameter or unbind it first`；复合字段 `translate` / `rotate_deg` 分别检查 `translate_x/y/z` 与 `rotate_x/y/z` 绑定；`constraints` 编辑检查该特征是否存在任意 `constraint_<index>_value` 绑定。
 
 ### 4.6 文件交换（`io.rs`）
 
@@ -362,12 +398,12 @@ CadDocument {
 
 - `TimelineEntry`：`id`、`kind`（`user` / `checkpoint` / `plan` / `tool` / `thought` / `assistant`）、`title`、`body`、`status`（`info` / `streaming` / `running` / `pending` / `done` / `error` / `denied`）、`meta`、`tool`、`args`、`output`、`duration_ms`、`approval_id`、`risk`、`steps`、`checkpoint`（回合检查点编号 `CP-nn`，每回合起始插入 `checkpoint` 标记并写入本回合条目）。
 - `PlanStep { id, label, status }`；`HarnessSnapshot::update_plan` 根据步骤状态自动推导计划条目状态（含 error → error；含 running/pending → running；否则 done）。
-- `HarnessSnapshot`：`session_id`（固定 `session-1`）、`title`（默认 `New session`，首条提示截断生成）、`prompt_count`、`mode`（`AgentMode`，默认 `build`）、`timeline`、`tools`（31 个内置 `ToolDescriptor` 加插件工具）、`runtime`（agent/planner/kernel/renderer/sandbox/sessions 描述）、`busy`、`pending_plan`、`checkpoints`、`last_capture`、私有 `next_id`。
+- `HarnessSnapshot`：`session_id`（固定 `session-1`）、`title`（默认 `New session`，首条提示截断生成）、`prompt_count`、`mode`（`AgentMode`，默认 `build`）、`timeline`、`tools`（40 个内置 `ToolDescriptor` 加插件工具）、`runtime`（agent/planner/kernel/renderer/sandbox/sessions 描述）、`busy`、`pending_plan`、`checkpoints`、`last_capture`、私有 `next_id`。
 - 初始时间线包含一条欢迎助手条目。
 
 ### 7.3 工具分发与参数处理（`tools.rs` / `tool_defs.rs` / `tool_args.rs`）
 
-- `ToolExecutor` trait 将工具执行与宿主解耦，方法覆盖：`build_cad`、`set_display_mode`、`reset_camera`、`load_example`、`boolean`、`transform`、`fillet`、`export_file`、`import_file`、`history`、`undo`、`redo`、`edit_feature`、`save_project`、`load_project`、`request_approval`，以及默认返回空串的 `state_summary`（桌面与无头执行器可按需覆写，用于系统提示词实时上下文）。
+- `ToolExecutor` trait 将工具执行与宿主解耦，方法覆盖：`build_cad`、`set_display_mode`、`reset_camera`、`load_example`、`boolean`、`transform`、`fillet`、`extrude`、`revolve`、`loft`、`path_sweep`、`export_file`、`import_file`、`history`、`undo`、`redo`、`edit_feature`、`save_project`、`load_project`、`request_approval`、`set_parameter`、`remove_parameter`、`list_parameters`、`bind_feature_parameter`、`unbind_feature_parameter`，以及默认返回空串的 `state_summary`（桌面与无头执行器可按需覆写，用于系统提示词实时上下文）；`extrude` / `revolve` / `path_sweep` 携带 `constraints: Vec<SketchConstraint>`，`loft` 携带 `Vec<LoftSection>` 与 `ruled`。
 - `normalize_tool_name`：小写化、`.`/`-`/空格转 `_`、合并连续 `_`，并映射别名表到规范名。
 - `display_tool_name`：规范名首个 `_` 替换为 `.`。
 - `parse_tool_args`：空字符串视为 `{}`；必须是 JSON 对象。
@@ -385,7 +421,8 @@ CadDocument {
   - `build_output`：`shape / volume / mesh_area / bbox / topology / mesh / verification / status: submitted to rustcoin3d viewport`；
   - `feature_edit` 在其后追加 `edited_feature: {index}`；
   - `history_output`：`undo_available / redo_available / features`，逐条 `{index}. [{kind}] {label}{ (editable)}`；
-  - 导出：`exported / format / path / bytes`；保存工程：`saved_project / path / features / bytes`。
+  - 导出：`exported / format / path / bytes`；保存工程：`saved_project / path / features / bytes`；
+  - 参数工具（`tool_parameters.rs`）：`parameter_set` 输出 `parameter / expression / value / parameters_count / bindings_count` + `CadBuild` 指标文本；`parameter_list` 输出 `parameters_count / bindings_count` 及逐行 `parameter {name}: {value:.3} = {expression}` 与 `binding {feature}.{parameter}: {expression}`；`parameter_delete` 输出 `deleted_parameter / parameters_count / bindings_count` + 指标文本；`feature_bind` 输出 `feature / feature_id / parameter / expression / binding_value / parameters_count / bindings_count` + 指标文本；`feature_unbind` 输出 `feature / feature_id / parameter / value / parameters_count / bindings_count` + 指标文本。`parameter_list` 在 Ask / Inspect 只读模式允许执行，其余参数工具按写工具边界受限。
 
 ### 7.4 工具目录
 
@@ -411,6 +448,11 @@ CadDocument {
 | `feature_edit` | `index` + `operation`/`operand_kind`/尺寸/`translate`/`rotate_deg`/`radius`/`edges` | auto | `edit_feature` | 指标文本 + `edited_feature` |
 | `project_save` | `filename` | confirm | `save_project` | 保存摘要 |
 | `project_load` | `filename` | confirm | `load_project` | `CadBuild` 指标文本 |
+| `parameter_set` | `name`、`expression` | auto | `set_parameter` | 参数求值 + `CadBuild` 指标文本 |
+| `parameter_list` | 无 | auto | `list_parameters` | 参数与绑定列表（只读模式允许） |
+| `parameter_delete` | `name` | auto | `remove_parameter` | 删除摘要 + `CadBuild` 指标文本 |
+| `feature_bind` | `index` / `id` / `target_name`、`parameter`（标量/向量分量/整数/旋转轴）、`expression` | auto | `bind_feature_parameter` | 绑定摘要 + `CadBuild` 指标文本 |
+| `feature_unbind` | `index` / `id` / `target_name`、`parameter` | auto | `unbind_feature_parameter` | 解绑摘要 + `CadBuild` 指标文本（冻结当前求值，向量仅冻结对应分量） |
 
 所有带 `deflection` 的原始体/布尔/导入/导出工具共享同一 JSON Schema 片段定义。
 
@@ -478,8 +520,12 @@ CadDocument {
 | `undo_document` | — | `DocumentHistory` | 经 `step_document_history` 执行撤销、重建、验证、呈现，失败回滚历史。 |
 | `redo_document` | — | `DocumentHistory` | 同上，方向为重做。 |
 | `edit_document_feature` | `index`, `edit: FeatureEdit` | `FeatureEditResponse` | 取活动标签文档克隆 → `edit_feature(index, &edit)` 重放 → `to_build()` → 校验 `verification.passed` → `present_restored` 推送视口 → `documents.commit`（进入活动标签撤销栈）；任一步失败保持原文档与视口不变。返回 `{ edited_feature, shape, volume, surface_area, verification, history, workspace }`。 |
+| `set_document_parameter` | `name`, `expression` | `ParameterUpdateResponse` | 克隆活动文档 → `set_parameter` 重放 → 五项几何验证 → `present_restored` → `documents.commit`；返回 `{ shape, volume, surface_area, verification, history, workspace }`，失败保持原状态。 |
+| `remove_document_parameter` | `name` | `ParameterUpdateResponse` | 克隆活动文档 → `remove_parameter`（拒绝删除仍被引用的参数）→ 验证、呈现并提交。 |
+| `bind_document_feature_parameter` | `index`, `parameter`, `expression` | `ParameterUpdateResponse` | 克隆活动文档 → `bind_feature_parameter(FeatureTarget::Index(index), ...)` → 验证、呈现并提交。 |
+| `unbind_document_feature_parameter` | `index`, `parameter` | `ParameterUpdateResponse` | 克隆活动文档 → `unbind_feature_parameter` 冻结当前值并重放 → 验证、呈现并提交。 |
 | `save_project_file` | `name` | `SandboxListing` | 校验工程名并保存活动标签文档到 `projects`，活动标签标题更新为工程文件名（不含扩展名）（UI 直接操作）。 |
-| `load_project_file` | `name` | `DocumentHistory` | 解析工程路径、加载重放（兼容 v1/v2）、验证、呈现并提交到活动标签，标签标题更新为工程文件名（UI 直接操作）。 |
+| `load_project_file` | `name` | `DocumentHistory` | 解析工程路径、加载重放（兼容 v1/v2/v3/v4/v5）、验证、呈现并提交到活动标签，标签标题更新为工程文件名（UI 直接操作）。 |
 | `set_cad_shape` | `spec: CadShapeInput` | `()` | 校验规格，以单特征文档重建，验证后呈现并提交（可撤销）。 |
 | `set_scene` | `scene` | `()` | 切换示例场景。 |
 | `set_display_mode` | `mode` | `()` | 切换显示模式。 |
@@ -542,8 +588,9 @@ CadDocument {
   - `export_file`：`sanitize_filename` 校验文件名（非法字符、保留设备名、末尾点/空格），补齐扩展名后写入 `exports`，返回摘要；
   - `import_file`：`ensure_sandbox` → `resolve_import_path` → 推断格式 → 计算相对沙箱路径 → `harness_cad::import_shape` → `CadDocument::from_import` → 提交呈现；
   - `save_project` / `load_project`：工程名校验/路径解析后调用 `CadDocument` 的保存/加载；
+  - `set_parameter` / `remove_parameter` / `list_parameters` / `bind_feature_parameter` / `unbind_feature_parameter`：在活动文档克隆上调用 `CadDocument` 参数 API，重新验证并提交呈现，输出使用 `harness_agent::tool_parameters` 格式化；
   - `set_display_mode` / `reset_camera` / `load_example`：转发视口宿主；
-  - `state_summary`：汇总标签页列表与活动标签、活动模型标签/类型/偏导、最多 40 条特征历史（含 1-based 索引与 editable 标记）、视口场景/显示模式/选择/当前模型体积与包围盒、沙箱根与 `imports` / `projects` / `exports` 文件列表（每类最多 20 项），供每次模型调用的系统提示词注入。
+  - `state_summary`：汇总标签页列表与活动标签、活动模型标签/类型/偏导、最多 40 条特征历史（含 1-based 索引与 editable 标记）、文档参数（`document_parameters: count [name=expression ...]`）与特征绑定（`feature_bindings: count [F-001.width=expr ...]`）、视口场景/显示模式/选择/当前模型体积与包围盒、沙箱根与 `imports` / `projects` / `exports` 文件列表（每类最多 20 项），供每次模型调用的系统提示词注入。
 - `resolve_import_path`：空路径拒绝；绝对路径直接使用，相对路径先拒绝 `ParentDir`/`RootDir`/`Prefix` 组件再拼接沙箱根；规范化后必须 `starts_with(root)` 且为普通文件。
 
 ### 8.6 沙箱管理（`sandbox.rs`）
@@ -562,7 +609,7 @@ CadDocument {
 
 - **`executor.rs`**：
   - `HeadlessExecutor` 实现 `harness_agent::ToolExecutor`，不依赖 Tauri/视口；构造时为每个场景创建独立临时沙箱（`%TEMP%/3dexplorer-eval-{pid}-{seq}`，含 `exports`/`imports`/`projects`），`Drop` 时清理。
-  - 内部状态与 `ViewportTools` 对齐：`current: Option<CadDocument>`、`undo_stack`/`redo_stack`（上限 64）、`last_build`、`verification_failures`、`approval_policy`、`approval_requests`/`denied_approvals`。
+  - 内部状态与 `ViewportTools` 对齐：`current: Option<CadDocument>`、`undo_stack`/`redo_stack`（上限 64）、`last_build`、`verification_failures`、`approval_policy`、`approval_requests`/`denied_approvals`；实现 `set_parameter` / `remove_parameter` / `list_parameters` / `bind_feature_parameter` / `unbind_feature_parameter` 与桌面端行为一致，`history_snapshot()` 返回含 `parameters`/`bindings` 的 `DocumentHistory`。
   - `commit_and_present` 先 `to_build()` 并校验 `verification.passed`，失败递增 `verification_failures` 且不提交；撤销/重做失败时反向恢复历史栈。
   - 路径与命名校验复刻桌面实现：导入路径限定沙箱根内、工程路径限定 `projects` 目录内且支持无扩展名补全、导出/工程文件名拒绝非法字符与 Windows 保留设备名。
   - `FaultSpec { target, message, remaining }` + `FaultTarget::{Build, Boolean, Transform, Fillet, EditFeature, SaveProject, LoadProject}`：`take_fault(target)` 在匹配操作最前递减 `remaining` 并返回 `injected fault: {message}`，同时递增 `faults_injected`；`fillet` 实现与桌面一致并支持 `Fillet` 故障目标。
@@ -570,9 +617,9 @@ CadDocument {
   - `ScenarioProvider::{Local, Recovery(RecoveryPlan)}` 创建 `LocalProvider` 或 `RecoveryProvider`。
   - `RecoveryProvider` 只读当前最后一条 User 之后的 `Tool` 消息数量：0 条时发出 `plan.first`；恰有 1 条且以 `error:` 开头时发出 `plan.retry`；否则输出 `Done.` 结束。通过 `StreamDelta::Text` + `StreamDelta::ToolCall` 正常走 Agent 流式聚合路径。
 - **`scenarios.rs` / `verification.rs`**：
-  - `Scenario { id, title, prompts, provider, approval, faults, preload, recovery, verify }`；`execute_scenario` 创建执行器、应用审批策略与故障，按提示顺序调用 `run_turn`，统计时间线中 `kind == "tool"` 的已完成调用/失败/拒绝数，并调用场景验证函数。为保持单文件规模（< 800 行），验证断言拆分为 `verification.rs` 与子模块 `verification/{helpers,envelopes,features,viewport}.rs`（`scenarios.rs` 532 行，`session_archive.rs` 464 行，`verification.rs` 319 行，`envelopes.rs` 175 行，`features.rs` 201 行，`viewport.rs` 97 行）。
+  - `Scenario { id, title, prompts, provider, approval, faults, preload, recovery, verify }`；`execute_scenario` 创建执行器、应用审批策略与故障，按提示顺序调用 `run_turn`，统计时间线中 `kind == "tool"` 的已完成调用/失败/拒绝数，并调用场景验证函数。为保持单文件规模（< 800 行），验证断言拆分为 `verification.rs` 与子模块 `verification/{helpers,envelopes,features,viewport}.rs`（`scenarios.rs` 540 行，`session_archive.rs` 464 行，`verification.rs` 320 行，`envelopes.rs` 175 行，`features.rs` 201 行，`viewport.rs` 153 行）。
   - 验证辅助：`expect_verified`（验证失败数为 0 且最终形状 verification PASS）、`expect_volume`（带容差）、`expect_features`、`expect_max_calls`、`expect_tool_failure`、`expect_denied`、`expect_tool_output_contains`，以及圆角、变换、撤销/重做、v1 工程迁移、导入工程重放与圆角故障恢复的专用验证函数。
-  - 内置 58 个场景 = 18 个基础场景（下述 1–18）+ 32 个 R3/R4 扩展场景（`scenarios_ext.rs`：倒角/抽壳/楔形/阵列/镜像/扫掠的正向、编辑重放与参数恢复；按 FeatureId/名称编辑；测量/拓扑/剖切查询及恢复；标准视图与截图及恢复；插件工具与参数恢复）+ 5 个会话存储场景（`session_archive.rs`：`session_archive_roundtrip`、`session_checkpoint_restore_rollback`、`session_archive_legacy_guards`、`session_search_index_backup`、`session_backup_restore_lifecycle`）+ 3 个 MCP stdio 场景（`mcp_scenarios.rs`：`mcp_stdio_tools`、`mcp_stdio_denied`、`recovery_mcp_args`）：
+  - 内置 100 个场景 = 18 个基础场景（下述 1–18）+ 35 个 R3/R4 扩展场景（`scenarios_ext.rs`：倒角/抽壳/楔形/阵列/镜像/扫掠的正向、编辑重放与参数恢复；按 FeatureId/名称编辑；测量/拓扑/剖切查询及恢复；标准视图与截图及恢复；外部 STEP 导入后标准视图切换/截图与缺失路径恢复、显示模式切换；插件工具与参数恢复）+ 5 个会话存储场景（`session_archive.rs`：`session_archive_roundtrip`、`session_checkpoint_restore_rollback`、`session_archive_legacy_guards`、`session_search_index_backup`、`session_backup_restore_lifecycle`）+ 3 个 MCP stdio 场景（`mcp_scenarios.rs`：`mcp_stdio_tools`、`mcp_stdio_denied`、`recovery_mcp_args`）+ 8 个参数化表达式场景（`parameter_scenarios.rs`：`parameter_expression_replay` 表达式驱动绑定与动态重放、`parameter_cycle_guard` 循环/绑定编辑/未知引用/引用删除守卫、`recovery_parameter_bind` 绑定错误重试恢复、`project_parameter_roundtrip` v5 工程保存加载后参数重算、`parameter_vector_binding` transform 向量分量绑定/向量编辑守卫/分量解冻、`parameter_pattern_count_binding` pattern 整数 `count` 绑定与小数拒绝、`parameter_axis_binding` revolve `axis` 选择器绑定与非法/平面外轴回滚、`recovery_parameter_integer` sweep `steps` 小数错误 `floor()` 重试）+ 17 个草图场景（`sketch_scenarios.rs`：`feature_extrude`、`feature_extrude_edit`、`feature_extrude_fuse`、`feature_revolve`、`feature_revolve_edit`、`recovery_extrude_profile`、`recovery_revolve_axis`、`project_sketch_roundtrip`、`feature_extrude_parameter_binding`、`feature_revolve_parameter_binding`、`feature_extrude_with_hole`、`feature_extrude_holes_edit`、`feature_extrude_holes_clear`、`feature_extrude_cut`、`feature_extrude_common`、`feature_revolve_with_hole`、`recovery_extrude_hole_outside`）+ 14 个高级草图场景（`advanced_sketch_scenarios.rs`：`feature_extrude_constraints`、`feature_constraint_edit`、`feature_constraint_tangent`、`feature_constraint_binding`、`recovery_constraint_tangent`、`feature_loft`、`feature_loft_edit`、`feature_loft_with_hole`、`feature_loft_recovery`、`feature_path_sweep`、`feature_path_sweep_bent_edit`、`feature_path_sweep_constraint_binding`、`project_constraint_roundtrip`、`project_loft_roundtrip`）：
     1. `primitive_box`：4×3×2 长方体，调用 ≤ 1。
     2. `boolean_cut`：切割 r0.8/h4 圆柱，体积 19.979 ± 0.05，调用 ≤ 2。
     3. `feature_edit_replay`：编辑特征 1 高度 5 后体积 51.958 ± 0.1，含 `edited_feature: 1`，调用 ≤ 3。
@@ -588,7 +635,7 @@ CadDocument {
     13. `failed_fillet_edit_rollback`：编辑圆角半径为 0 被拒绝（`fillet radius must be a positive`），原圆角与几何不变。
     14. `geometry_transform`：对立方体应用平移/旋转变换，验证体积不变与特征数正确。
     15. `undo_redo_cycle`：连续构建/撤销/重做循环，验证撤销栈与重做栈及最终形状一致。
-    16. `legacy_project_v1_migration`：预置 v1 工程文件加载成功，保存后升级为 v2。
+    16. `legacy_project_v1_migration`：预置 v1 工程文件加载成功，保存后升级为 v5。
     17. `import_project_replay`：导入 STEP 后保存工程并重新加载，验证导入几何从相对路径重放。
     18. `recovery_fillet_fault`：Fillet 故障注入 1 次（r0.2）后以修正半径 r0.3 重试成功，最终体积约 23.961、验证 PASS 且恢复计数正确。
   - 4 个 `recovery = true` 场景的成功即计入恢复率（`recovered`）。
@@ -598,7 +645,7 @@ CadDocument {
   - 基线漂移报告：`BaselineComparison { format, version, matches, differences, metrics, scenarios }`，常量 `DRIFT_REPORT_FORMAT = "3dexplorer-eval-drift-report"`、`DRIFT_REPORT_VERSION = 1`；`MetricDrift { metric, current, baseline, delta }` 与 `ScenarioDrift { id, passed, tool_calls_delta, tool_failures_delta, feature_count_delta, volume_delta, changed }` 构成结构化差异，`to_json`/`write` 输出 pretty JSON。
 - **CLI（`main.rs`）**：`harness-eval [--report PATH] [--baseline PATH] [--drift-report PATH] [--update-baseline PATH]`；`--drift-report` 必须同时指定 `--baseline`；默认报告写入 `target/eval-report.json`；逐场景打印 `PASS/FAIL` 行与汇总行；存在失败场景或基线差异时退出码为 1，参数/IO 错误退出码为 2；成功对比时打印 `baseline: match` 及漂移报告路径/指标数/场景数。
 - **桌面集成（`eval_host.rs`）**：`run_evaluation` 经 `tauri::async_runtime::spawn_blocking` 调用 `run_benchmark`；`save_eval_report` 复用沙箱根 `ensure_dirs` 并写入 `exports`，命名规则与导出文件名一致。
-- **基线产物**：`benchmarks/baseline.json` 为当前 58 场景全通过基线（passed=58/58、verification_rate=0.879、recovery_rate=1.000、avg_tool_calls=2.379、total_tool_calls=138、total_tool_failures=21）。
+- **基线产物**：`benchmarks/baseline.json` 为当前 100 场景全通过基线（passed=100/100、verification_rate=0.930、recovery_rate=1.000、avg_tool_calls=2.710、total_tool_calls=271、total_tool_failures=38）。
 
 ## 9. 前端设计
 
@@ -609,15 +656,16 @@ main.tsx (React.StrictMode)
 └── App.tsx
     ├── Titlebar (header.titlebar)    无边框标题栏：可拖拽品牌区（data-tauri-drag-region="deep"）+ 帮助图标按钮（窗口控制前）+ 窗口控制按钮
     ├── NavRail (aside.nav-rail)      New session + Hide sidebar / 10 quick prompts / 6 primitives / 3 scenes / rail-footer（Provider 与 Settings 入口、内核/渲染芯片、运行状态）；折叠时渲染 54px 紧凑图标轨道 .nav-rail-compact（新建会话、展开侧栏、6 个原始体、3 个场景、模型提供方、设置）
-    ├── section.agent-pane            agent-header / chat-scroll (TimelineEntryView[]) / error / ApprovalInbox（固定审批栏） / composer / agent-checkpoint（当前回合检查点） / foot
+    ├── section.agent-pane            agent-header / chat-scroll（ChatTimeline 按回合分组：turn-head = 检查点分隔线 + 用户提示，turn-log = 挂在同一条轨道上的 TimelineEntryView[]）/ error / ApprovalInbox（固定审批栏） / composer（提示行内含当前检查点芯片）/ foot（仅空会话显示）
     ├── main.viewport-pane            DocumentTabBar / viewport-toolbar (Undo/Redo/display mode/Reset view)
     │   ├── DocumentTabBar            文档标签（标题/特征数/空标签指示/关闭 x/新建 +）
     │   ├── .viewport-stage > .stage-surface   原生子窗口对齐锚点
     │   └── InspectorDock             Dock 标签页
     │       ├── InspectorTab          模型树（含特征列表）+ B-Rep 属性
-    │       ├── ParametersPanel       左侧特征树 + 内核原始体芯片；右侧 New primitive 表单或 FeatureEditor
+    │       ├── ParametersPanel       左侧特征树 + 内核原始体芯片；右侧 DocumentParameters + New primitive 表单或 FeatureEditor
+    │       │   ├── DocumentParameters 文档参数新增/表达式编辑/删除、求值结果与特征绑定列表/解绑（调用 set_document_parameter / remove_document_parameter / unbind_document_feature_parameter）
     │       │   ├── Feature tree      编号/标签/类型/editable 状态，点击选中特征
-    │       │   └── FeatureEditor     按特征类型生成参数表单（primitive/boolean/transform/fillet），Apply edit / Reset + 验证结果卡
+    │       │   └── FeatureEditor     按特征类型生成参数表单（primitive/boolean/transform/fillet），标量参数绑定/解绑表单，Apply edit / Reset + 验证结果卡
     │       │       └── featureEdit.ts 表单初值、默认规格、尺寸/圆角/边索引补丁与 FeatureEditInput 构造
     │       ├── SandboxPanel          Imports / Exports / Projects + 保存工程表单 + 增量自动刷新
     │       ├── EvalPanel             基准运行 / 汇总卡片 / 场景结果 / 保存报告
@@ -648,8 +696,9 @@ main.tsx (React.StrictMode)
 | `railCollapsed` | `localStorage` (`3dexplorer.rail.collapsed.v1`) | 初始值由 `loadRailCollapsed` 读取；点击侧栏 `Hide sidebar` 或紧凑轨道顶部 `Show sidebar` 通过 `toggleRail` 切换并持久化；为真时 `.harness-body` 附加 `rail-collapsed` 类（三列网格变为 `54px / Agent / 视口`），`NavRail` 以 `collapsed` 紧凑图标模式渲染 |
 | `appearance: AppearanceSettings` | `localStorage` (`3dexplorer.appearance.v1`) | 首帧前 `loadAppearance` 读取并应用；保存时由 `applyAppearance` + `saveAppearance` 写入并更新状态（含 `locale`）；弹窗草稿通过 `appearancePreview` 仅作即时预览 |
 | `EvalPanel` 本地状态：`report` / `running` / `reportName` / `saving` / `savedPath` | `run_evaluation` / `save_eval_report` | 点击 Run benchmark 拉取 `BenchmarkReport`；点击 Save report 写入 `exports` 并显示保存路径 |
-| `ParametersPanel` 本地状态：`selectedIndex` | `status.history.features` | 特征树点击设置选中索引；点击内核原始体芯片清除选择并调用 `set_cad_shape`；选中特征被移除时自动清除选择 |
-| `FeatureEditor` 本地状态：`form` / `busy` / `result` / `failure` | `edit_document_feature` | `form` 由 `feature.detail` 初始化并在轮询到的 `detail` 结构变化时重置（含 fillet 的 `radius` 与 `edgesText`）；Apply edit 构造 `FeatureEditInput` 调用命令；成功保存 `FeatureEditResponse` 渲染验证卡，失败清空结果并显示错误；组件以 `feature.index` 为 key 在切换选中特征时重建状态 |
+| `ParametersPanel` 本地状态：`selectedIndex` / `overrideHistory` | `status.history.features` / `status.history` | 特征树点击设置选中索引；点击内核原始体芯片清除选择并调用 `set_cad_shape`；选中特征被移除时自动清除选择；`overrideHistory` 在参数命令返回后即时使用响应中的 `history`，并在轮询 `status.history` 更新时同步 |
+| `DocumentParameters` 本地状态：`name` / `expression` / `editing` / `busy` / `localError` | `set_document_parameter` / `remove_document_parameter` / `unbind_document_feature_parameter` | 渲染文档参数列表（表达式与求值结果）、新增表单与特征绑定列表；提交成功调用 `onUpdated(response.history)` 刷新 `overrideHistory`，失败显示错误 |
+| `FeatureEditor` 本地状态：`form` / `busy` / `result` / `failure` / `bindBusy` / `bindFailure` / `bindExpr` | `edit_document_feature` / `bind_document_feature_parameter` / `unbind_document_feature_parameter` | `form` 由 `feature.detail` 初始化并在轮询到的 `detail` 结构变化时重置（含 fillet 的 `radius` 与 `edgesText`）；Apply edit 构造 `FeatureEditInput` 调用命令；成功保存 `FeatureEditResponse` 渲染验证卡，失败清空结果并显示错误；按特征类型枚举可绑定参数（primitive/boolean 来自规格字段，fillet `radius`、chamfer `distance`、shell `thickness`、wedge `ltx`、extrude `height`、revolve `angle_deg` / `axis`、pattern `count`、sweep `steps`，boolean/transform/pattern/sweep 另含向量分量 `translate_x/y/z` 与 `rotate_x/y/z`），绑定/解绑成功调用 `onUpdated(response.history)`；组件以 `feature.index` 为 key 在切换选中特征时重建状态 |
 | `SandboxPanel` 本地状态：`listing` / `busy` / `projectName` / `pendingDelete` | `list_sandbox_files` 及保存/删除/选择对话框返回 | 挂载、4 秒可见轮询、窗口 `focus`、Agent 回合结束后拉取；`sameListing` 逐文件比较 `name`/`relative_path`/`size`/`modified_ms`，无变化保持原引用；`pendingDelete` 记录待确认删除的文件，确认后才调用 `delete_sandbox_file` |
 | 视口矩形 | `stageRef.getBoundingClientRect()` × `devicePixelRatio` | `ResizeObserver`、`window resize/scroll`、`visualViewport resize` 经 `requestAnimationFrame` 合并后调用 `set_viewport_rect`；`providerOpen || appearanceOpen || helpOpen` 为真时 `overlayOpenRef` 使 `visible = false` 以隐藏原生子窗口，关闭弹窗后重新发送可见矩形；组件卸载时发送不可见零矩形 |
 
@@ -660,16 +709,16 @@ main.tsx (React.StrictMode)
 
 ### 9.3 样式
 
-`styles.css` 依次导入 `styles/base.css`（设计令牌与主题、布局/顶栏/标题栏帮助图标/导航/状态栏/Dock 基础）、`styles/agent.css`（时间线/回合/计划轨）、`styles/agent-tools.css`（工具卡/验证印章/指标芯片/输入中动画）、`styles/approval.css`（审批卡片、输入框上方固定审批栏与 Awaiting approval 芯片）、`styles/viewport.css`（文档标签栏/视口工具栏/舞台/检查器）、`styles/workspace.css`（工作区/沙箱与模型芯片）、`styles/eval.css`（评测面板）、`styles/params.css`（参数面板与特征编辑器）、`styles/provider.css`（提供方弹窗、表单与连接探测卡片）、`styles/appearance.css`（外观设置弹窗）、`styles/design.css`（帮助内设计蓝图文档排版与步骤卡）、`styles/design-blocks.css`（图框、表格、提示框与决策卡）、`styles/design-svg.css`（设计蓝图 SVG 图元）、`styles/design-turn.css`（回合解剖示意）与 `styles/help.css`（帮助弹窗、主题导航、指南与工具参考）。
+`styles.css` 依次导入 `styles/base.css`（设计令牌与主题、布局/顶栏/标题栏帮助图标/导航/状态栏/Dock 基础）、`styles/agent.css`（会话流：回合分组、左侧轨道、条目节点、行摘要、计划步骤、检查点分隔线）、`styles/agent-tools.css`（工具行展开体：验证结果、指标、失败检查、提示、代码块、输入中动画与错误/通知条）、`styles/agent-composer.css`（输入框、提示行与发送按钮）、`styles/agent-actions.css`（助手正文、推理折叠、头部动作与回退入口）、`styles/approval.css`（工具行内审批行、输入框上方固定审批栏与 Awaiting approval 芯片）、`styles/viewport.css`（文档标签栏/视口工具栏/舞台/检查器）、`styles/workspace.css`（工作区/沙箱与模型芯片）、`styles/eval.css`（评测面板）、`styles/params.css`（参数面板、文档参数列表、特征绑定与特征编辑器）、`styles/provider.css`（提供方弹窗、表单与连接探测卡片）、`styles/appearance.css`（外观设置弹窗）、`styles/design.css`（帮助内设计蓝图文档排版与步骤卡）、`styles/design-blocks.css`（图框、表格、提示框与决策卡）、`styles/design-svg.css`（设计蓝图 SVG 图元）、`styles/design-turn.css`（回合解剖示意）与 `styles/help.css`（帮助弹窗、主题导航、指南与工具参考）。
 
-时间线滚动容器 `.chat-scroll` 为定高纵向 flex 布局，其直接子项统一设置 `flex: 0 0 auto` 禁止收缩，避免内容超过容器高度时工具卡（`overflow: hidden`）被压缩到约 1px 导致审批区不可见；当存在 `status = pending && approval_id > 0` 的工具条目时，`App` 在输入框上方渲染固定的 `.approval-inbox`（显示工具名、参数与 Approve/Reject，并复用 `confirm_tool_call`），同时将回合状态芯片切换为 `Awaiting approval`。
+会话流容器 `.chat-scroll` 为定高纵向 flex 布局，其直接子项统一设置 `flex: 0 0 auto` 禁止收缩；`ChatTimeline` 以 `checkpoint` / `user` 条目开启新回合（`.turn`），回合头渲染检查点分隔线与用户提示，其余条目进入 `.turn-log`（左侧 1px 轨道 + 每条目一个节点，节点颜色随 `running` / `pending` / `error` / `denied` 变化）。条目本身没有卡片边框或背景：计划与推理在非进行态折叠为单行 `<details>` 摘要，工具调用折叠为「工具名 · 状态 · 验证结果 · 耗时」加一行结果摘要，展开体 `.row-body` 以无框分节显示失败检查、指标、恢复提示、相关文档与参数/输出代码块（代码块是流内唯一带表面的元素）。待审批工具条目保持展开并显示行内 `.approval-row`，同时 `App` 在输入框上方渲染固定的 `.approval-inbox`（工具名、参数与 Approve/Reject，复用 `confirm_tool_call`）并把回合状态芯片切换为 `Awaiting approval`；会话为空时输入框下方才显示 `app.foot` 说明。
 
 样式系统以 CSS 自定义属性为单一令牌来源：
 
 - 无边框外壳：`apps/desktop/tauri.conf.json` 设置 `decorations: false`、`shadow: true`、`backgroundColor: "#151517"`；`Titlebar.tsx` 以 `data-tauri-drag-region="deep"` 标记拖拽区（双击最大化交由 Tauri 内置脚本处理），自定义窗口按钮调用 `@tauri-apps/api/window` 的 `minimize` / `toggleMaximize` / `close`，并通过 `onResized` 同步最大化状态以切换 Maximize/Restore 图标；capabilities 显式声明 `core:window:allow-minimize`、`allow-toggle-maximize`、`allow-close` 与 `allow-start-dragging`。
 - 主题：`:root` 为 Dark 默认主题（参照 DeepSeek Harness：中性蓝黑表面 `#151517` / `#1b1b1c` / `#232324`、强调色 `#5686fe`、40px 标题栏、圆角令牌与 `corner-shape: superellipse(1.5)`、胶囊控件与 5px 滚动条），`:root[data-theme="midnight"]` 与 `:root[data-theme="light"]` 覆盖表面、边框、文字、状态色与 `color-scheme`；表面变量包括 `--bg`、`--panel*`、`--rail-bg`、`--statusbar-bg`、`--viewport-bg`、`--stage-bg`、`--stage-surface-bg`、`--dock-tabs-bg`、`--input-bg`、`--code-bg`、`--modal-bg`、`--backdrop`、`--user-bubble-bg`，淡化叠层统一通过 `rgba(var(--tint-rgb), alpha)` 适配明暗主题。
 - 强调色与状态色：`--accent` / `--accent-rgb` / `--accent-2` / `--accent-2-rgb` 由 `appearance.ts` 内联写入根元素，`--accent-soft` 及所有强调边框/阴影使用 `rgba(var(--accent-rgb), alpha)` 派生；`--green-rgb`、`--amber-rgb`、`--red-rgb` 同理驱动状态色叠层；`--accent-ink*`、`--danger-ink*`、`--warning-ink*` 保证浅色主题对比度。
-- 精密蓝图令牌（R1）：三套主题提供 `--blueprint-grid` / `--blueprint-grid-major`（仅用于空视口 `.stage-surface` 与设计图解 `.design-figure-frame`）、`--dim-line`、`--seal-pass-bg` / `--seal-pass-border`、`--seal-fail-bg` / `--seal-fail-border`、`--seal-warn-bg` / `--seal-warn-border`；工具卡验证印章（`.verification-strip` / `.verification-seal` / `.check-chip` / `.metric-chip`）、计划轨（`.plan-rail` / `.step-index`）、检查点标记（`.entry-checkpoint` / `.cp-chip` / `.checkpoint-chip`）与状态栏 `.status-seal` 均复用这些语义令牌，验证类数值统一使用 `--mono`。
+- 精密蓝图令牌（R1）：三套主题提供 `--blueprint-grid` / `--blueprint-grid-major`（仅用于空视口 `.stage-surface` 与设计图解 `.design-figure-frame`）、`--dim-line`、`--seal-pass-bg` / `--seal-pass-border`、`--seal-fail-bg` / `--seal-fail-border`、`--seal-warn-bg` / `--seal-warn-border`；会话流新增会话级令牌 `--row-hover` / `--row-line` / `--node-ring`（`.agent-pane`）与三主题控件填充令牌 `--control-fill` / `--control-ink`（发送按钮与确认计划按钮，保证白字对比度 ≥ 4.5:1）；工具行验证结果（`.seal` 圆点 + 文本）、计划步骤（`.plan-steps` / `.step-mark`）、检查点分隔线（`.entry-checkpoint` / `.checkpoint-code` / `.checkpoint-chip`）与状态栏 `.status-seal` 均复用这些语义令牌，验证类数值统一使用 `--mono`。
 - 排版：`--font-scale`（`fontSize / 13`）乘到所有字号声明的 `calc(Npx * var(--font-scale))`，`--font-ui` 由字体族预设写入 `body`，等宽区域继续使用 `--mono`。
 
 ## 10. 数据模型与接口协议
@@ -679,7 +728,7 @@ main.tsx (React.StrictMode)
 ```json
 {
   "format": "3dexplorer-cad-project",
-  "version": 2,
+  "version": 5,
   "deflection": 0.05,
   "features": [
     {
@@ -717,9 +766,21 @@ main.tsx (React.StrictMode)
         "rotate_deg": [0.0, 0.0, 0.0]
       }
     }
+  ],
+  "feature_ids": ["F-001", "F-002"],
+  "feature_names": [null, null],
+  "next_feature_id": 3,
+  "parameters": [
+    { "name": "scale", "expression": "2" },
+    { "name": "w", "expression": "scale * 1.5" }
+  ],
+  "bindings": [
+    { "feature": "F-001", "parameter": "width", "expression": "w" }
   ]
 }
 ```
+
+`parameters` 与 `bindings` 为空时省略字段；v1/v2/v3/v4 工程缺少新字段时按空列表或默认元数据加载，保存时统一写为 v5。
 
 导入首特征示例（`path` 为相对沙箱根的 POSIX 路径，`format` 为 `step` 或 `brep`）：
 
@@ -819,7 +880,7 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 | 模型提供方抽象 | `ModelProvider` trait + 配置驱动，本地确定性提供方与 OpenAI 兼容提供方共用同一 Agent 循环与事件通道 | 离线可演示、可测试；切换提供方无需改动工具或前端。 |
 | 工具执行解耦 | `ToolExecutor` trait 定义在 `harness-agent`，宿主 `ViewportTools` 实现 | `harness-agent` 可脱离 Tauri 复用；审批通过 trait 方法回调宿主阻塞等待。 |
 | 审批机制 | 时间线条目 ID 作为审批 ID，`mpsc` 通道阻塞等待，超时 300 秒 | 实现简单且与 UI 条目一一对应；超时保证不会永久挂起 Agent 线程。 |
-| 工程文件格式 | 人类可读 JSON（`format` + `version` + `deflection` + `features`），当前写 v2 并兼容加载 v1 | 易于检查、迁移与版本校验；圆角特征引入后通过 `MIN_PROJECT_VERSION` 保持旧工程可加载并在重存时升级。 |
+| 工程文件格式 | 人类可读 JSON（`format` + `version` + `deflection` + `features` + 稳定特征元数据 + `parameters` / `bindings` + 草图特征/约束/放样/路径扫掠），当前写 v5 并兼容加载 v1/v2/v3/v4 | 易于检查、迁移与版本校验；通过 `MIN_PROJECT_VERSION` 保持旧工程可加载并在重存时升级，v5 额外持久化草图拉伸/旋转、放样与沿路径扫掠特征及其约束。 |
 | 多文档模型 | 单进程多标签 `TabSlot`，每个标签独立文档与撤销/重做栈，共享单一原生视口并只呈现活动标签 | 避免多窗口/多 GPU 上下文的复杂度，同时隔离不同模型的编辑历史；切换标签按需重放活动标签文档。 |
 | 平台抽象 | `harness-viz::platform` 与 `desktop::platform` 集中封装 Win32 句柄/对话框，并以 `cfg(target_os)` 提供非 Windows 显式错误分支 | 避免 Win32 细节散落业务模块，保证 Windows 行为不回归并为后续平台实现保留清晰替换点。 |
 | 坐标约定 | 内核保持 Z-up，仅在三角化输出转换到 Y-up；变换参数使用内核坐标 | 与 OCCT 习惯和 rustcoin3d 视口一致；转换集中在一处降低出错概率。 |
@@ -833,13 +894,13 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 2. 多标签共享单一原生视口（仅显示活动标签的模型）；标签页的文档、标题与活动标签持久化到 SQLite 会话数据库 `sandbox/sessions/sessions.db` 的 `workspaces` 表，撤销/重做栈不落盘。
 3. 本地回退提供方仅解析英文提示；非 ASCII 词被忽略。
 4. 导入模型在无头重放时依赖 `imports` 下原始文件仍存在；若文件被删除则工程加载失败（编辑场景使用缓存基形状不受影响）。
-5. 视口相机与拾取状态不随工程持久化；工程仅保存特征与 deflection。
+5. 视口相机与拾取状态不随工程持久化；工程保存特征历史、参数表达式、特征绑定与 deflection。
 6. 评测套件目前仅覆盖本地确定性提供方与脚本化恢复提供方，不评测真实远程 LLM 的非确定性输出；`run_turn` 行为变化需同步更新 `benchmarks/baseline.json`。
-7. Parameters 面板特征编辑直接提交到文档，没有独立的草稿历史；可借助活动标签的 Undo/Redo 回退。
+7. Parameters 面板特征与参数编辑直接提交到文档，没有独立的草稿历史；可借助活动标签的 Undo/Redo 回退。参数绑定已覆盖标量、向量分量、整数、旋转轴与草图约束尺寸（21 项静态参数加 `constraint_<index>_value`），但仍不支持草图 `profile` 点坐标、`plane`、`edges` / `opening_faces`、`keep_original`、布尔 `operation` / `operand_kind`、放样 `sections` / 路径 `path` 与特征名称绑定。
 
 **演进方向**
 
-1. 扩展更多参数化特征（旋转/扫掠/倒角/抽壳），并将新特征类型纳入版本迁移。
+1. 继续扩展草图特征能力（圆弧/圆、半径与相等约束、更多草图驱动的曲面造型）与几何内核的 NURBS 曲面支撑。
 2. 3D 视口内的直接特征编辑与拖拽手柄。
 3. 扩展评测场景覆盖 UI 特征编辑链路与更多混合故障注入，并持续维护结构化漂移报告。
 4. 基于现有 `platform` 抽象实现非 Windows 平台视口嵌入、文件对话框与资源管理器打开。
@@ -852,7 +913,7 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 | P2 | 评测与基线增强：新增 `geometry_transform`、撤销/重做、导入工程重放、混合故障注入场景；结构化基线漂移报告（`--drift-report`）与基线更新 | 18/18 场景全通过；重复运行报告一致；基线差异可生成 JSON 漂移报告并在 CLI 输出差异摘要；`benchmarks/baseline.json` 更新为 18 场景基线（total_tool_calls=51、total_tool_failures=7） | 已完成 |
 | P3 | 多文档工作区：文档标签页、独立撤销栈与活动文档切换、Workspace 工程浏览器刷新 | `DocumentState` 多标签隔离文档与撤销/重做栈；`DocumentTabBar` 支持新建/切换/关闭并同步视口；空标签清除 CAD 恢复示例场景；工程保存/加载绑定活动标签并更新标题；Workspace 4 秒/聚焦/回合结束增量比对刷新 | 已完成 |
 | P4 | 跨平台抽象：平台句柄/文件对话框接口分层，非 Windows 编译路径返回明确错误 | `harness-viz::platform` 与 `desktop::platform` 分层完成；`windows`/`raw-window-handle` 依赖限定 Windows 目标；Windows 行为通过 `cargo check --workspace`、前端构建与评测回归 | 已完成 |
-| R1–R4 | AI CAD Agent Harness 演进：工作台外壳、Agent 协作模型 2.0、参数化特征深度与查询、会话检查点持久化、视口截图、插件 SDK、58 场景评测 | 见 16.5–16.9；`cargo check --workspace`、前端构建、Release 构建与 `harness-eval` 58/58 + `baseline: match` + 零漂移 | 已完成 |
+| R1–R4 | AI CAD Agent Harness 演进：工作台外壳、Agent 协作模型 2.0、参数化特征深度与查询、会话检查点持久化、视口截图、插件 SDK、草图拉伸/旋转（含多内孔与切除/求交）、向量/整数/旋转轴/约束尺寸参数绑定、草图约束求解、放样与路径扫掠、100 场景评测 | 见 16.5–16.16；`cargo check --workspace`、前端构建、Release 构建与 `harness-eval` 97/97 + `baseline: match` + 零漂移 | 已完成 |
 
 ## 15. 构建与运行
 
@@ -866,7 +927,7 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 
 ## 16. AI CAD Agent Harness 演进设计 v2.0（D1–D4 已确认）
 
-> 状态：**D1–D4 已确认；R1–R4 全部实现并通过构建、Release 与 58 场景评测验证**。本轮评审的权威载体是常驻在 Cursor 右侧栏的图文设计蓝图 Canvas：`C:\Users\85332\.cursor\projects\d-source-repos-3DExplorer\canvases\ai-cad-agent-harness.canvas.tsx`（中文，含 7 幅图解、能力阶梯表与 D1–D4 决策表）。应用内帮助不常驻占用 Dock 或侧栏，而是标题栏窗口控制按钮之前的一个“?”图标；点击后打开帮助弹窗（`HelpDialog`，内部为 `HelpPanel`），包含“快速上手”“工具参考”“设计蓝图 v2.0”三个主题。其中“设计蓝图”是应用内嵌设计文档（`web/src/design/`、`web/src/DesignDocPanel.tsx`），作为应用帮助的一项内容呈现。
+> 状态：**D1–D4 已确认；R1–R4 全部实现，并继续推进参数化表达式、特征绑定（标量/向量/整数/旋转轴/约束尺寸）、草图拉伸/旋转（含多内孔与切除/求交）、草图约束求解、放样与路径扫掠核心能力，通过构建、Release 与 100 场景评测验证**。本轮评审的权威载体是常驻在 Cursor 右侧栏的图文设计蓝图 Canvas：`C:\Users\85332\.cursor\projects\d-source-repos-3DExplorer\canvases\ai-cad-agent-harness.canvas.tsx`（中文，含 7 幅图解、能力阶梯表与 D1–D4 决策表）。应用内帮助不常驻占用 Dock 或侧栏，而是标题栏窗口控制按钮之前的一个“?”图标；点击后打开帮助弹窗（`HelpDialog`，内部为 `HelpPanel`），包含“快速上手”“工具参考”“设计蓝图 v2.0”三个主题。其中“设计蓝图”是应用内嵌设计文档（`web/src/design/`、`web/src/DesignDocPanel.tsx`），作为应用帮助的一项内容呈现。
 
 ### 16.1 定位升级
 
@@ -961,3 +1022,72 @@ DeepSeek 接入：预设仅提供 `DeepSeek 4.1 Flash 1214`（`https://api.deeps
 - 会话数据库索引与在线备份扩展（schema v2）：`session_db` 新增子模块 `index.rs`（检查点元数据关联索引 `checkpoint_index` 与 FTS5 trigram 全文索引 `sessions_fts`，含短语转义、bm25 排序、短查询 LIKE 回退、命中片段与索引重建）与 `backup.rs`（`VACUUM INTO` 在线快照 + `PRAGMA integrity_check` 与计数校验、目标存在拒绝覆盖）；`migrate::ensure_migrated` 支持 v1 数据库事务升级重建索引；`session_store` 在归档列表返回 `checkpoint_count` 并在删除/清空时清理全文索引；桌面新增 `search_session_history` 与 `backup_session_database` 命令，历史弹窗新增防抖搜索框、活动/归档徽章、命中片段与“备份数据库”按钮（中英文 i18n 同步）；`harness-eval` 新增 `session_search_index_backup` 场景并更新 54 场景基线。`cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 通过；`harness-eval` 54/54 通过、`baseline: match`、漂移报告零差异；桌面 Release WebView2 CDP 实测 v1→v2 数据库自动升级、搜索命中与空结果提示、在线备份文件完整性与界面提示正常。
 - 会话备份生命周期闭环（`crates/harness-agent` 启用 `rusqlite` `backup` 特性）：`session_db::backup` 扩展 `list_backups`（扫描导出目录并逐个校验完整性/必需表/schema 版本与计数，损坏文件标记 `valid = false` 与错误原因）、`preview_backup_active_workspace`（恢复前只读校验活动快照、消息与工作区）、`restore_backup`（先 `VACUUM INTO` 写 `session-pre-restore-<stamp>.db` 安全备份，再用 `rusqlite::backup::Backup` 在线写入活动数据库，补齐 schema 并调用 `migrate::ensure_migrated` 支持旧版备份升级，复核完整性后返回统计；失败时回滚安全备份）、`rollback_to_safety` 与 `delete_backup`（严格备份文件名校验，拒绝路径穿越、非备份前缀、缺失与损坏文件）；桌面 `restore_session_backup` 在替换前预览并验证工作区与活动模型构建，替换后重新加载会话/消息、提交或重放工作区、清空检查点缓存、同步视口并发布事件，应用失败时回滚数据库与工作区/视口；`DocumentState::reload_workspace` 支持从恢复后的数据库或最新合法检查点重建工作区；历史弹窗底部新增“数据库备份”列表（有效性徽章、会话/归档/检查点/字节数与更新时间、恢复与删除均走 `InlineConfirmBar` 确认），`useSessionHistory` 管理备份列表与操作；`harness-eval` 新增 `session_backup_restore_lifecycle` 场景并更新 58 场景基线。验证：`cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 通过；`harness-eval` 58/58 通过、`baseline: match`、漂移报告零差异（`matches: true`）；桌面 Release WebView2 CDP 实测：损坏文件 `session-backup-badtest.db` 列表显示“无效”徽章与完整性错误且恢复按钮禁用；点击“备份数据库”生成 `session-backup-20261222-050157.db`（593920 字节）并刷新列表与提示；恢复确认栏提示将写入安全备份，确认后生成 `session-pre-restore-20261222-050157.db` 并提示恢复统计，会话标题“创建一把精细的榔头”、标签 `Restored CP-21`、验证体积 `377354.032` 保持一致；依次删除新建备份、安全备份与损坏测试文件后列表仅保留原 `session-backup-20261222-044006.db`；重启应用恢复标题、标签与 `dogs: BOPAlgo_BOP BoolOp::Cut` 模型，`PRAGMA integrity_check = ok`、`schema_version = 2`、活动会话 1 条、检查点索引 1 条且 FTS 1 条。
 - 外部 MCP stdio 客户端传输闭环：`harness-plugin` 新增 `mcp.rs` 与 `mcp/server.rs`（`serve_stdio_echo`），`PluginRegistry` 增加 `mcp_clients`、`register_mcp_server`、`shutdown_mcp_servers` 与 `mcp` handler 路由；`load_file`/`load_dir` 按 `format` 识别 MCP server 配置；桌面与评测入口支持 `--mcp-echo-server` 参考服务器；`harness-eval` 新增 `mcp_scenarios.rs` 的 3 个场景（工具调用与清理、审批拒绝不执行、`isError` 参数错误恢复）并更新 58 场景基线。验证：`cargo check --workspace`、`cargo build --release --workspace -j 4` 通过；`cargo run --release -p harness-eval -j 4 -- --report target/eval-report.json --baseline benchmarks/baseline.json` 输出 `passed=58/58`、`verification_rate=0.879`、`recovery_rate=1.000`、`avg_tool_calls=2.379`、`total_tool_calls=138`、`total_tool_failures=21` 且 `baseline: match`；`target/release/3dexplorer.exe --mcp-echo-server` 经 stdin 管道实测返回 `initialize`、`tools/list` 与 `tools/call`（`mcp echo: hi`）JSON-RPC 响应。
+
+### 16.10 CAD 核心能力推进：参数化表达式与特征参数绑定
+
+- **表达式引擎（`crates/harness-cad/src/expr.rs`，431 行）**：零依赖词法分析与递归下降解析，支持数值（含科学计数法）、`+ - * / ^`、括号、逗号、常量 `pi` 与 11 个数学函数（`sqrt`、`abs`、`sin`、`cos`、`tan`、`floor`、`ceil`、`round`、`min`、`max`、`pow`）；校验参数数量、定义域、除零、有限性与 `MAX_EXPRESSION_LEN = 256`；提供 `validate`、`identifiers`、`evaluate` 与 `is_reserved_identifier`。
+- **参数依赖图与绑定解析（`crates/harness-cad/src/parameters.rs`，280 行）**：`ParameterDef`、`ParameterBinding`、`ParameterInfo`；参数名与表达式校验、`MAX_PARAMETERS = 64`、`MAX_BINDINGS = 128`；`evaluate_parameters` 通过三色 DFS 检测循环（报告完整环路 `parameter cycle detected: a -> b -> a`）并按拓扑顺序求值；`resolve_bound_features` 将绑定按稳定 `FeatureId` 归并为 `FeatureEdit` 并应用到特征克隆。
+- **文档参数操作（`crates/harness-cad/src/document/parameters.rs`，242 行）**：`set_parameter`、`remove_parameter`、`bind_feature_parameter`、`unbind_feature_parameter`；删除检查参数与绑定引用，解绑冻结当前值，全部经 `apply_state` 原子重放；`edit_feature_at`（`document/ops.rs`）拒绝直接编辑已绑定字段并提示先改参数或解绑。
+- **工程格式 v4（`feature.rs` / `document.rs`）**：`PROJECT_VERSION = 4`，`ProjectFile` / `DocumentHistory` 增加 `parameters` / `bindings`；加载兼容 v1/v2/v3，保存统一写 v4。
+- **Agent 工具与提示词（`tool_parameters.rs`，176 行；`tool_defs_extra.rs`；`tools.rs`；`mode.rs`；`envelope.rs`；`context.rs`）**：新增 `parameter_set`、`parameter_list`、`parameter_delete`、`feature_bind`、`feature_unbind`（内置工具总数 36）；`parameter_list` 在 Ask / Inspect 只读模式允许执行；系统提示词、模式步骤标签、错误恢复提示与文档关联映射同步更新；桌面 `ViewportTools` 与无头 `HeadlessExecutor` 实现对应 `ToolExecutor` 方法，桌面 `state_summary` 注入 `document_parameters` 与 `feature_bindings`。
+- **桌面命令与前端面板（`document_commands.rs`、`DocumentParameters.tsx`、`FeatureEditor.tsx`、`ParametersPanel.tsx`、`params.css`、i18n）**：新增 `set_document_parameter`、`remove_document_parameter`、`bind_document_feature_parameter`、`unbind_document_feature_parameter` 四个 Tauri 命令（五项几何验证门禁 + 提交撤销栈）；参数 Dock 提供文档参数新增/表达式编辑/删除、求值结果显示与绑定列表/解绑；FeatureEditor 为当前特征枚举可绑定标量参数（primitive/boolean 来自规格字段，fillet `radius`、chamfer `distance`、shell `thickness`、wedge `ltx`）并支持绑定/解绑。
+- **评测与基线（`crates/harness-eval/src/parameter_scenarios.rs`，350 行）**：新增 4 个确定性场景（`parameter_expression_replay`、`parameter_cycle_guard`、`recovery_parameter_bind`、`project_parameter_roundtrip`），场景总数 58 → 62，`benchmarks/baseline.json` 更新。
+- **验证证据**：`cargo build --release -p harness-eval -j 4` 通过；`target/release/harness-eval.exe --report target/eval-report.json --update-baseline benchmarks/baseline.json` 输出 `passed=62/62 verification_rate=0.887 recovery_rate=1.000 avg_tool_calls=2.677 total_tool_calls=166 total_tool_failures=26`；再次以 `--baseline benchmarks/baseline.json --drift-report target/drift-report.json` 运行输出 `baseline: match` 与 `drift report: target/drift-report.json (8 metric(s), 62 scenario(s))`；`npm --prefix web run build` 通过（`tsc --noEmit && vite build`）。
+
+### 16.11 CAD 核心能力推进：草图拉伸与旋转
+
+- **内核桥接（`crates/harness-cad/src/document/replay.rs` 与 `document/ops.rs`）**：复用 dogs `occt_topo::brep_builder_api` 的 `make_face_from_polygon2d`、`make_prism_solid_from_profile2d` 与 `make_revol_solid_from_profile2d`，在原点平面 `xy` / `yz` / `zx` 上将闭合多边形 `[u, v]` 轮廓生成平面面并拉伸为实体或绕平面内 `x` / `y` / `z` 轴旋转扫掠为实体。`normalize_sketch_profile` 统一校验点数 3–256、坐标有限、去除重复闭合点、拒绝相邻重合顶点与零面积轮廓；旋转额外校验轴与平面共面且轮廓位于轴同一侧。
+- **特征与双模式构建（`feature.rs` / `document.rs` / `document/ops.rs`）**：新增 `Feature::Extrude { plane, profile, height }` 与 `Feature::Revolve { plane, profile, axis, angle_deg }`。`from_extrude` / `from_revolve` 以草图特征作为首特征；`apply_extrude` / `apply_revolve` 在已有活动模型上追加并经 `fuse_copy` 融合。`FeatureEdit` 与 `apply_edit` 支持编辑平面、轮廓、拉伸高度、旋转轴与旋转角度；`Feature::Extrude` / `Revolve` 均纳入 `HistoryFeature.detail`、重放、撤销/重做与工程保存。
+- **参数绑定扩展（`parameters.rs` / `document/parameters.rs`）**：可绑定标量参数加入 `angle_deg`（11 → 12 项），拉伸 `height` 与旋转 `angle_deg` 均可绑定到文档参数表达式并随参数修改动态重放。
+- **工程格式 v5（`feature.rs` / `document.rs`）**：`PROJECT_VERSION = 5`，保存草图拉伸/旋转特征与参数/绑定，加载兼容 v1/v2/v3/v4 并在重存时升级为 v5。
+- **Agent 工具与提示（`tools.rs` / `tool_args.rs` / `tool_defs_extra.rs` / `tool_defs.rs` / `tool_geometry.rs` / `context.rs` / `envelope.rs` / `session.rs`）**：新增 `geometry_extrude`（`plane`、`profile`、`height`）与 `geometry_revolve`（`plane`、`profile`、`axis`、`angle_deg`），`feature_edit` 接受草图参数；`ToolExecutor` 增加 `extrude` / `revolve`；桌面 `ViewportTools` 与无头 `HeadlessExecutor` 在无活动模型时创建首特征、已有模型时融合追加；内置工具总数 36 → 38，系统提示词、步骤标签、错误提示与工具文档同步更新。
+- **前端编辑（`web/src/types.ts` / `featureEdit.ts` / `FeatureEditor.tsx` / i18n）**：FeatureEditor 增加草图特征平面选择、轮廓点文本（分号或换行分隔 `u,v`）、拉伸高度、旋转轴与旋转角度编辑，并支持 `height` / `angle_deg` 参数绑定/解绑；中英文文案对齐。
+- **评测与基线（`crates/harness-eval/src/sketch_scenarios.rs`）**：新增 10 个确定性场景（`feature_extrude`、`feature_extrude_edit`、`feature_extrude_fuse`、`feature_revolve`、`feature_revolve_edit`、`recovery_extrude_profile`、`recovery_revolve_axis`、`project_sketch_roundtrip`、`feature_extrude_parameter_binding`、`feature_revolve_parameter_binding`），场景总数 62 → 72；`verification.rs` 工程迁移与参数往返版本断言更新为 v5，`benchmarks/baseline.json` 更新。
+- **验证证据**：`cargo check --workspace` 与 `cargo build --release -p desktop` 通过；`cargo run --release -p harness-eval -- --report target/eval-report.json --update-baseline benchmarks/baseline.json` 后以 `--baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 复跑输出 `passed=72/72`、`verification_rate=0.903`、`recovery_rate=1.000`、`avg_tool_calls=2.639`、`total_tool_calls=190`、`total_tool_failures=28`、`baseline: match` 且漂移报告零差异；`npm --prefix web run build` 通过。
+
+### 16.12 CAD 核心能力推进：向量、整数与旋转轴参数绑定
+
+- **绑定模型扩展（`crates/harness-cad/src/parameters.rs`，435 行；`lib.rs`）**：可绑定参数从 12 项标量扩展为 21 项 `BINDABLE_PARAMETERS`，由 `SCALAR_PARAMETERS`（12）、`VECTOR_PARAMETERS`（6：`translate_x/y/z`、`rotate_x/y/z`）、`INTEGER_PARAMETERS`（`count`、`steps`）与 `AXIS_PARAMETERS`（`axis`）组合导出并重新导出。
+- **绑定补丁合成（`binding_edit`）**：标量继续走 `assign_scalar`；向量分量从当前特征的 `translate` 或 `rotate_deg`（支持 `Boolean` 操作数、`Transform`、`Pattern`、`Sweep`）读取现有三元组，只替换目标索引后写入 `FeatureEdit`，其余分量保持原字面量；整数参数经 `integer_binding_value` 要求有限且与最近整数误差 ≤ `1e-9`（否则返回 `must evaluate to an integer`）；`axis` 经 `axis_binding_value` 将 1/2/3 映射为 `RevolveAxis::X/Y/Z`，其余值返回明确错误，随后重放仍会校验轴与草图平面共面。
+- **复合编辑守卫与解冻（`document/ops.rs`、`document/parameters.rs`）**：`edit_feature_at` 对 `translate` / `rotate_deg` 复合补丁分别检查对应三个分量绑定并返回包含绑定参数与表达式的错误；`unbind_feature_parameter` 通过 `binding_edit` 构造冻结补丁，向量分量解绑仅冻结该分量。
+- **Agent 工具与提示（`tool_defs_extra.rs`、`session.rs`、`context.rs`、`envelope.rs`）**：`feature_bind` 描述列出标量/向量/整数/旋转轴绑定；系统提示词补充向量分量、整数、旋转轴选择器规则；错误信封为整数小数错误追加 `wrap the expression with floor() or round()`，为轴绑定错误提示 `1 = x, 2 = y, 3 = z` 且必须位于草图平面内。
+- **前端编辑（`web/src/FeatureEditor.tsx`、`web/src/i18n/en.ts`、`web/src/i18n/zh-CN.ts`）**：可绑定项按特征类型展开：boolean/transform/pattern/sweep 增加 6 个向量分量，pattern 增加 `count`，sweep 增加 `steps`，revolve 增加 `axis`；中英文标签同步并在 FeatureEditor 绑定表单展示。
+- **评测与基线（`crates/harness-eval/src/parameter_scenarios.rs`，672 行）**：新增 4 个确定性场景（`parameter_vector_binding`、`parameter_pattern_count_binding`、`parameter_axis_binding`、`recovery_parameter_integer`），参数化场景 4 → 8，场景总数 72 → 76；`benchmarks/baseline.json` 更新。
+- **验证证据**：`cargo check --workspace --all-targets` 与 `npm --prefix web run build` 通过；`harness-eval` 复跑输出 `passed=76/76`、`verification_rate=0.908`、`recovery_rate=1.000`、`avg_tool_calls=2.829`、`total_tool_calls=215`、`total_tool_failures=33`、`baseline: match` 且漂移报告零差异；所有 Rust 源文件均低于 800 行（最大 726 行）。（随后扩展至 83 场景，见 16.13。）
+
+### 16.13 CAD 核心能力推进：多段草图轮廓与切除/求交
+
+- **内孔规范化与校验（`crates/harness-cad/src/feature/ops.rs`）**：`Feature::Extrude` / `Revolve` 新增 `holes: Vec<Vec<[f64; 2]>>` 与 `operation: BooleanOp`（分别以 `skip_serializing_if` / `default` 保持旧 v5 工程兼容）。`normalize_sketch_holes` 限制最多 16 个内孔且含外轮廓总点数 ≤ 1024；每个孔独立执行 `normalize_sketch_profile`，并通过射线法点包含关系 `point_relation_to_polygon` 对孔的全部顶点与边中点采样（`polygon_probes`）校验严格位于外轮廓内部（返回关系 `1`）且孔之间互不接触/重叠（返回关系 `0`），错误信息包含孔序号。
+- **B-Rep 重放与布尔组合（`crates/harness-cad/src/document/replay/sketch.rs`，由 `document/replay.rs` 拆出以保持单文件 < 800 行）**：`build_extrude_shape` / `build_revolve_shape` 先用 dogs `make_prism_solid_from_profile2d` / `make_revol_solid_from_profile2d` 构建外实体，再逐个构建内孔实体并通过 `subtract_hole_solid`（`occt_topo::bop_builder::boolean(..., BoolOp::Cut, 1e-6)`）做布尔差集并检查非空实体结果；`apply_sketch_operation` 按 `operation` 与活动模型执行 `fuse` / `cut` / `common`，首特征仅允许 `fuse`（`require_first_sketch_operation`），空交集返回提示草图未与活动实体相交的错误。元数据标签在基础标签后追加 ` with {k} hole(s)` 与非 `fuse` 操作 ` ({operation})`。
+- **文档与编辑 API（`document.rs`、`document/ops.rs`、`feature.rs`）**：新增 `from_extrude_with` / `from_revolve_with` / `apply_extrude_with` / `apply_revolve_with` 接收 `holes` 与 `operation`（原有无 `_with` 方法委托默认空内孔 + `fuse`）；`FeatureEdit` 增加 `holes`，`edit_feature_at` 编辑轮廓或内孔后重新做包含校验，`holes: []` 可清空；`Feature::label` 呈现内孔数量与组合方式。
+- **Agent 工具与提示（`tool_args.rs`、`tool_geometry.rs`、`tool_defs.rs`、`tool_defs_extra.rs`、`tools.rs`、`context.rs`）**：`geometry_extrude` 与 `geometry_revolve` 接受 `holes`（闭环数组数组，`read_profiles` 解析）与 `operation`（`fuse` / `cut` / `common`），`feature_edit` 支持 `holes`；`ToolExecutor::extrude` / `revolve` 签名扩展；桌面 `ViewportTools` 与无头 `HeadlessExecutor` 透传至 `*_with` 文档 API；系统提示词补充内孔与组合操作规则。
+- **前端编辑（`web/src/types.ts`、`featureEdit.ts`、`FeatureEditor.tsx`、`i18n/{en,zh-CN}.ts`）**：`FeatureDetail` / `FeatureEditInput` 增加 `holes` 与 `operation`；`parseProfiles` / `formatProfiles` 以 `|` 分隔多个闭环；FeatureEditor 新增组合方式下拉（融合/切除/求交）与内孔闭环编辑区，中英文同步。
+- **评测与基线（`crates/harness-eval/src/sketch_scenarios.rs`）**：新增 7 个确定性场景（`feature_extrude_with_hole`、`feature_extrude_holes_edit`、`feature_extrude_holes_clear`、`feature_extrude_cut`、`feature_extrude_common`、`feature_revolve_with_hole`、`recovery_extrude_hole_outside`），草图场景 10 → 17，场景总数 76 → 83；`benchmarks/baseline.json` 更新。
+- **验证证据**：`cargo run --release -p harness-eval -- --report target/eval-report.json --baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 输出 `passed=83/83`、`verification_rate=0.916`、`recovery_rate=1.000`、`avg_tool_calls=2.735`、`total_tool_calls=227`、`total_tool_failures=34`、`baseline: match` 且漂移报告零差异；`npm --prefix web run build` 通过；`cargo check --workspace --all-targets` 与 `cargo build --release -p desktop` 通过。
+
+### 16.14 CAD 核心能力推进：草图约束、放样与沿路径扫掠
+
+- **草图约束模型与求解器（`crates/harness-cad/src/sketch.rs`，488 行）**：新增 `SketchConstraint`（serde `kind` 标签：`parallel` / `perpendicular` / `tangent` / `length` / `distance` / `angle`），约束作用于规范化后的外轮廓 0-based 边/顶点索引（最多 32 条）；`parallel` / `perpendicular` 要求两条不同边，`tangent` 要求两条边共享顶点并施加 G1 相切连续（同向共线），`length` / `distance` 目标值必须为正数，`angle` 为有向夹角（`angle_deg ∈ [-360, 360]`）。求解采用确定性最小范数 Gauss-Newton 迭代：归一化残差（cross/dot 除边长方积、边长/点距/夹角），前向差分雅可比（`h = 1e-6`），对 `J J^T` 加 `1e-9` 阻尼后求解最小范数步长，单步位移限幅 4、最多 100 次迭代，收敛残差 ≤ `1e-7`；求解后重新调用 `normalize_sketch_profile` 拒绝重合点或零面积；越界索引、非相邻 tangent、重复边、非正尺寸、冲突/过约束或收敛失败返回明确错误。
+- **特征、约束与重放集成（`feature.rs` / `feature/ops.rs` / `feature/edit.rs` / `document.rs` / `document/ops.rs` / `document/replay/{sketch,loft}.rs`）**：`Feature::Extrude` / `Revolve` 新增可选 `constraints: Vec<SketchConstraint>`，`PathSweep` 同样支持；`normalize_constrained_profile` 依次规范化轮廓、校验/求解约束并再次规范化，`build_extrude_shape` / `build_revolve_shape` / `build_path_sweep_shape` 在生成实体前求解。新增 `Feature::Loft { plane, sections, operation, ruled }` 与 `Feature::PathSweep { plane, profile, holes, constraints, path, operation, ruled }`；`normalize_loft_sections` 校验 2–32 个截面、偏移严格递增、外轮廓点数/绕向一致、内孔数量与每孔点数跨截面一致（复用 `normalize_sketch_holes` 严格包含校验）；`normalize_sketch_path` 校验 2–64 点有限坐标、非重合相邻点与开放（首尾不重合）折线。`document/replay/loft.rs`（303 行）在偏移平面构造截面导线（`make_wire_from_points2d`）或沿路径站点构造截面导线（`make_polygon`，按相邻段单位切线折中平均与初始切线左法向/平面法向建立截面坐标系），通过 `BRepOffsetAPI_ThruSections`（`is_solid = true`，`ruled` 可选）生成外实体并逐内孔放样体布尔差集；`apply_sketch_operation` 统一执行 `fuse` / `cut` / `common`，首特征仅允许 `fuse`。`CadDocument` 新增 `from_extrude_with` / `from_revolve_with`（增加 `constraints` 参数）、`from_loft` / `from_loft_with`、`from_path_sweep` / `from_path_sweep_with`、`apply_loft` / `apply_loft_with`、`apply_path_sweep`；`FeatureEdit` 增加 `constraints`、`sections`、`path`、`ruled` 并在编辑后重新规范化/求解校验。工程格式保持 v5（可选字段 `skip_serializing_if` 省略默认空值，兼容旧 v5 工程）。
+- **约束尺寸参数绑定（`parameters.rs` / `document/parameters.rs` / `document/ops.rs`）**：新增 `CONSTRAINT_BINDABLE_PREFIX`、`format`/解析 `constraint_<1-based index>_value` 动态绑定名，`is_bindable_parameter` 同时接受 21 项静态参数与约束绑定；`binding_edit` 对约束绑定克隆约束列表，仅替换目标 dimensional 约束的 `value` / `angle_deg`（越界、约束非 dimensional 或特征无约束返回明确错误）；`resolve_bound_features` 与 `bind_feature_parameter` 使用动态校验，`feature_edit` 编辑 `constraints` 时若存在任意 `constraint_*` 绑定则拒绝并提示改参数或解绑，`feature_unbind` 通过 `binding_edit` 冻结当前约束目标值。
+- **Agent 工具、提示与执行器（`tool_args.rs`、`tool_geometry.rs`、`tool_defs.rs`、`tool_defs_extra.rs`、`tools.rs`、`context.rs`、`envelope.rs`、`mode.rs`、`apps/desktop/src/viewport_tools.rs`、`crates/harness-eval/src/executor/tools.rs`）**：新增 `geometry_loft`（`plane` / `sections` / `operation` / `ruled`）与 `geometry_path_sweep`（`plane` / `profile` / `path` / `holes` / `constraints` / `operation` / `ruled`），内置工具总数 38 → 40；`geometry_extrude` / `revolve` / `feature_edit` 接受 `constraints`，`feature_edit` 与 `feature_bind` 描述同步；新增共享 schema 构造 `constraint_schema` / `loft_section_schema` 与解析函数 `read_optional_constraints` / `read_loft_sections`；`ToolExecutor` 的 `extrude` / `revolve` 签名扩展 `constraints` 并新增 `loft` / `path_sweep`，桌面 `ViewportTools` 与无头 `HeadlessExecutor` 透传文档 API；系统提示词、错误 hints、模式写动词与工具信封文档同步。
+- **前端编辑（`web/src/types.ts`、`featureEdit.ts`、`FeatureEditor.tsx`、`i18n/{en,zh-CN}.ts`）**：新增 `SketchConstraint` / `LoftSection` 类型与 `FeatureDetail` 的 `loft` / `path_sweep` 变体、`constraints` / `sections` / `path` / `ruled` 字段；FeatureEditor 为 `extrude` / `revolve` / `path_sweep` 提供约束 JSON、路径点与 `ruled` 编辑，为 `loft` 提供截面 JSON / `ruled` 编辑，并在可绑定参数列表中加入所有 dimensional 约束的 `constraint_<index>_value`；中英文标签对齐。
+- **评测与基线（`crates/harness-eval/src/advanced_sketch_scenarios.rs`，745 行）**：新增 14 个确定性场景（`feature_extrude_constraints`、`feature_constraint_edit`、`feature_constraint_tangent`、`feature_constraint_binding`、`recovery_constraint_tangent`、`feature_loft`、`feature_loft_edit`、`feature_loft_with_hole`、`feature_loft_recovery`、`feature_path_sweep`、`feature_path_sweep_bent_edit`、`feature_path_sweep_constraint_binding`、`project_constraint_roundtrip`、`project_loft_roundtrip`），场景总数 83 → 97；覆盖约束求解后体积 24.000/30.000/32.000、约束参数绑定体积 30.000→36.000 与解绑冻结、非相邻相切恢复、放样体积 18.667→37.333 与带孔 24.000、非法截面顺序恢复、路径扫掠 4.000→6.000 与折线路径、路径扫掠约束绑定 8→12 以及 v5 工程 JSON 约束/放样/路径字段往返；`docs/requirements.md`、`README.md`、应用内帮助与设计蓝图同步更新。
+- **验证证据**：`cargo check --workspace --all-targets`（`harness-cad` / `harness-agent` / `harness-eval` 无新增警告）、`npm --prefix web run build`（90 模块）与 `cargo build --release -p desktop` 通过；`cargo run --release -p harness-eval -- --report target/eval-report.json --baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 输出 `passed=97/97`、`verification_rate=0.928`、`recovery_rate=1.000`、`avg_tool_calls=2.691`、`total_tool_calls=261`、`total_tool_failures=37`、`baseline: match` 且漂移报告零差异；所有 Rust / TS / TSX 源文件保持 < 800 行（最大 `FeatureEditor.tsx` 793 行、`advanced_sketch_scenarios.rs` 745 行）。
+
+### 16.15 会话流界面重设计：回合轨道与扁平工具行
+
+- **问题与方向**：原会话流中每个条目都是带边框与背景的卡片，工具卡内再嵌审批卡、验证条、指标芯片、提示框与两段代码框（框套框），计划与推理各有独立边框，视觉层级由容器而不是内容决定。重设计保留应用既有的蓝图令牌与三主题身份，只重构 session 区域的空间前提：会话改为「回合 + 单条左侧轨道」的扁平日志流，表面只留给真正成块的内容（代码块）。
+- **结构（`ChatTimeline.tsx` / `TimelineEntryView.tsx`）**：`ChatTimeline` 以 `checkpoint` / `user` 条目开启新回合（`.turn`），回合头渲染检查点分隔线（`CP-nn` + Rewind）与用户提示（`You · turn N` + 提示正文），其余条目进入 `.turn-log`；`TimelineEntryView` 重写为行式渲染：计划在非进行态折叠为 `<details>` 摘要（标题 + `done/total` + 状态），待确认计划保持展开并显示行内 Confirm/Reject；推理折叠为单行摘要；工具调用折叠为「工具名 · 状态 · 验证结果 · 耗时」加一行结果摘要（成功取 `shape`，失败取错误首行并标红），展开体按无框分节显示失败检查、指标（`V / A / bbox / topo / mesh`）、`edited_feature`、恢复提示、相关文档与参数/输出代码块；助手回复为无头像框的正文行；运行中与待审批条目保持展开。
+- **样式（`styles/agent.css`、`agent-tools.css`、`agent-actions.css`、`agent-composer.css`、`approval.css`）**：删除 `.tool-card` / `.verification-strip` / `.check-chip` / `.metric-chip` / `.plan-rail` / `.thought-card` / `.assistant-avatar` / `.user-bubble` / `.approval-card` 等卡片与芯片样式，新增 `.turn` / `.turn-log` / `.row-summary` / `.row-head` / `.row-digest` / `.row-body` / `.seal` / `.plan-steps` / `.approval-row`；会话级令牌 `--row-hover` / `--row-line` / `--node-ring` 定义在 `.agent-pane`，三主题新增 `--control-fill` / `--control-ink` 供发送按钮与确认计划按钮使用；头部历史/导出按钮改为图标按钮（含 `aria-label` 与 `title`），输入框提示行合并当前检查点芯片，`app.foot` 仅在空会话显示；错误/通知条改为左侧色条；审批行与固定审批栏保留双入口（FR-UI-03 / A14）但去掉卡片边框与外发光。
+- **可访问性与对比度**：折叠/展开使用原生 `<details>` / `<summary>`（键盘可达），状态不只靠颜色（验证结果为圆点 + `verified n/m` 文本，失败列出检查名），`prefers-reduced-motion` 关闭输入中动画与光标闪烁；设计检查脚本复跑后会话区域 0 个 FAIL（原 `.plan-confirm` / `.send-button` 白字压强调色 3.37:1 已通过 `--control-fill` 修复为 ≥ 4.5:1），会话元数据统一提升到 `--muted`（APCA Lc 59，作为正文下一级的有意层级），剩余 1 个 FAIL 位于范围外的 `styles/design.css .design-hero` 渐变。
+- **验证证据**：`npm --prefix web run build`（`tsc --noEmit && vite build`，90 模块）通过；使用真实样式表构建静态预览并以无头 Edge 截取 Dark / Light 两套主题核对结构（回合头、轨道节点、折叠/展开工具行、行内审批行、固定审批栏、输入框）；`docs/requirements.md`（FR-UI-03、FR-UI-11、A14、A17、状态表）、`README.md`、应用内帮助与设计蓝图文案同步更新。
+
+### 16.16 STEP 导入显示链路修复：缺失缝合线参数域与数据统一
+
+- **问题定位**：导入 `a3n00.stp` 时 STEP 读取本身约 0.5 s 完成，阻塞发生在 `CadDocument::to_build()` 的三角化阶段。面 `#5375`（圆柱面）缺少缝合线，`ShapeFix_Face::FixMissingSeam` 经 `ComposeShell` 拆分时，`ShapeFix_ComposeShell::DispatchWires` 的 `shift_closed_seam_pcurves` 平移 2D 直线 pcurve 后通过 `set_edge_pcurves` 重写表示，按 `UpdateCurves` 规则把该 pcurve-only 边的 COS 参数域重置为 `[-Precision::Infinite(), +Precision::Infinite()]`（±2e100）。随后 `ShapeBuildEdge::build_curve3d` 在 1e100 量程上调用 `geom_lib_build_curve3d`，生成 14 次 392 控制点的 B 样条；`discretize_pcurves` / 边界离散在该量程上迭代发散，导致 Agent 工具线程 100% CPU 挂起、`rustcoin3d` 数据接入层始终收不到 `CadBuild`。
+- **内核修复（`dogs/crates/occt-topo`）**：`shape_fix_compose_shell/dispatch_wires.rs` 的 `shift_closed_seam_pcurves` 与 `shhealing/shape_fix_face/missing_seam.rs` 的环面缝合线平移分支在替换 pcurve 前保存既有 COS 参数域、替换后通过 `set_pcurve_range` 恢复（对应 OCCT 原地 `Translate` 不改变表示参数域的行为）；`shhealing/shape_build_edge.rs` 的 `build_curve3d` 在通用逼近分支增加非有限/`Precision::Infinite` 量程守卫，直接返回 `false`，防止异常参数域再次触发逼近挂起。
+- **`ATU01038.step` 边界检查修复（`dogs/crates/occt-topo/src/brep_check/face.rs`）**：该模型 `z=10` 平面（面 315）的两个 r=8.5 通孔圆与外侧边在顶点处相切，`wires_intersect` 正确得到相切交点并应与共享顶点重合；但 `BRepCheck_Face` 移植在 `intersect_wires` / `wires_intersect` 中把周期曲线（2D 圆 `FirstParameter=0, LastParameter=2π`）的 COS 参数域误钳制到 `[0, 2π]`，截断了 `[π+0.0027, 3π+0.0027]` 的完整圆域，使 `Geom2dIntGInter` 在截断弧端返回偏移交点并误报 `IntersectingWires`。修复为与 `brep_check/wire_context.rs` 一致：仅非周期曲线执行域钳制，周期曲线保留存储的 COS 参数域；修复后该面交点精确落在共享顶点，8 个 STEP 样本（含 `ATU01038.step`）全部解析、三角化与验证 `PASS`（`ATU01038.step`：386 面、34,219 三角面、24,221 顶点，导入约 0.96 s、总构建约 1.98 s）。
+- **回归评测扩展（`crates/harness-eval/src/scenarios_ext/{tools,plans}.rs`、`verification/viewport.rs`）**：新增 `step_import_views`（预载外部 STEP 样本到沙箱 `imports/fixture.step`，执行 `file_import`、`viewport_set_standard_view` iso/front 与 `viewport_capture`，校验工具信封、导入特征与截图落盘）、`viewport_display_modes`（`shaded_with_edges` / `wireframe` / `hidden_line` 切换校验）与 `recovery_step_import`（缺失导入路径失败后以有效 STEP 重试恢复）；预载优先复制 `data/occ/ATU01038.step`，LFS 未检出时回退为导出盒体 STEP 以保持离线可复现。
+- **正确加载 / 解析 / 数据统一 / 显示路径**：`file_import` 工具（`apps/desktop/src/agent_host/jobs.rs` 后台线程）→ `ViewportTools::import_file`（`viewport_tools.rs`）→ `harness_cad::import_shape`（`io.rs`：`occt-exchange` `read_step_file` 解析拓扑与 B-Rep 修复，`a3n00.stp` 约 0.46 s，226 面 / 561 边 / 366 顶点）→ `CadDocument::from_import` → `commit_and_present` 的 `to_build()`（`build_from_shape` → `tessellate_shape` 逐面 `face_to_triangles` 生成 `CadMesh`、`parts` 面区间与 `wireframe` 边折线，约 0.6–1.0 s，验证 `PASS`）→ `present_verified` 推送 `SetCadBuild` 到 `ViewportHost` → `harness_viz::cad::apply_cad_scene` → `geometry_spec_from_build` 统一转换为 `rustcoin3d` 的 `GeometrySpec`（顶点/法线/索引、`GeometryPart` 面划分、`Feature` 边集与包围盒，`validate()` 通过）→ `rc3d_scene_api::Mesh::from_geometry_spec` 生成场景节点并复位相机，由 `render_frame` 渲染。
+- **验证证据**：`a3n00.stp`（deflection 0.1）`import_shape` 约 0.46 s、三角化 206 ms（15,364 顶点 / 19,878 三角面 / 226 面区间 / 1,122 条边折线）、`to_build` 604 ms 且 `verification: PASS`；`GeometrySpec` 校验约 0.62 ms（15,364 顶点、59,634 索引、226 分区、7,196 条特征边线段），`Mesh::from_geometry_spec` 约 0.19 ms。`ATU01038.step`、`acs10.stp`、`bottom.step`、`motoc.step`、`top.step`、`T0M.stp`、`TDB.stp` 均无挂起且验证 `PASS`（`ATU01038.step`：386 面 / 34,219 三角面，`step_import_views` 与 `recovery_step_import` 场景通过）。`cargo build --release -p harness-eval -j 4` 通过；`harness-eval --report target/eval-report.json --update-baseline benchmarks/baseline.json` 输出 `passed=100/100`、`verification_rate=0.930`、`recovery_rate=1.000`、`avg_tool_calls=2.710`、`total_tool_calls=271`、`total_tool_failures=38`，复跑 `--baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 输出 `baseline: match` 且漂移报告零差异。`cargo build --release -p desktop` 通过；以 `--remote-debugging-port=9222` 启动 `target/release/3dexplorer.exe`，经 Tauri IPC 提交 `file_import imports/a3n00.stp` 并批准后，`get_viewport_status` 返回 `cad.kind = "step_import"`、`F 226 / E 561 / V 366`、`V 24488 / T 34554`、`verification: PASS`、`scene = "cad_step_import"`、`error = null`，`viewport_capture` 生成 640×480 截图确认模型可见；重启应用后当前文档自动恢复并呈现同一模型。

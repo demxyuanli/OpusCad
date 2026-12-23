@@ -3,6 +3,8 @@
 use harness_ai::ToolDefinition;
 use serde_json::{json, Value};
 
+use crate::tool_args::{constraint_schema, loft_section_schema};
+
 pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
     let number = |description: &str| json!({ "type": "number", "description": description });
     let vec3 = |description: &str| {
@@ -37,6 +39,178 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
                     "ltx": number("Top X length between 0 and dx; defaults to 2.0."),
                 })),
                 "required": ["dx", "dy", "dz"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "geometry_extrude".to_string(),
+            description: "Extrude a closed 2D sketch profile on an origin plane into a B-Rep solid as the first feature, or combine it with the active model using operation fuse (default), cut, or common. Points are [u, v] in the plane's local axes: xy uses (X, Y), yz uses (Y, Z), zx uses (Z, X). Provide 3 to 256 non-self-intersecting outer vertices; a repeated closing point is allowed. Optional holes is an array of closed inner loops lying strictly inside the outer profile (up to 16 holes); loops are cut through the full extrusion height. Optional constraints solve the outer profile before building: parallel/perpendicular/tangent reference 0-based edges, length references one edge, distance references two vertices, and angle references two edges; dimensional target values can be bound with constraint_<1-based index>_value.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": with_deflection(json!({
+                    "plane": { "type": "string", "enum": ["xy", "yz", "zx"], "description": "Sketch plane through the origin." },
+                    "profile": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 257,
+                        "items": {
+                            "type": "array",
+                            "items": { "type": "number" },
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        "description": "Closed outer polygon profile as [u, v] coordinate pairs in counter-clockwise order.",
+                    },
+                    "holes": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 257,
+                            "items": {
+                                "type": "array",
+                                "items": { "type": "number" },
+                                "minItems": 2,
+                                "maxItems": 2,
+                            },
+                        },
+                        "description": "Optional closed inner hole loops as arrays of [u, v] points strictly inside the outer profile.",
+                    },
+                    "constraints": {
+                        "type": "array",
+                        "items": constraint_schema(),
+                        "description": "Optional sketch constraints solved on the outer profile before extrusion; indices are 0-based on the normalized profile.",
+                    },
+                    "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the extruded solid with an active model; defaults to fuse. The first feature must use fuse." },
+                    "height": number("Extrusion distance along the sketch plane normal; must be positive."),
+                })),
+                "required": ["plane", "profile", "height"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "geometry_revolve".to_string(),
+            description: "Revolve a closed 2D sketch profile around an origin axis lying on the sketch plane into a B-Rep solid as the first feature, or combine it with the active model using operation fuse (default), cut, or common. Points are [u, v] in the plane's local axes: xy uses (X, Y), yz uses (Y, Z), zx uses (Z, X). The profile and every optional hole loop must stay on one side of the revolution axis; holes are cut through the full revolution angle. Optional constraints solve the outer profile before building; dimensional target values can be bound with constraint_<1-based index>_value.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": with_deflection(json!({
+                    "plane": { "type": "string", "enum": ["xy", "yz", "zx"], "description": "Sketch plane through the origin." },
+                    "profile": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 257,
+                        "items": {
+                            "type": "array",
+                            "items": { "type": "number" },
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        "description": "Closed outer polygon profile as [u, v] coordinate pairs.",
+                    },
+                    "holes": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 257,
+                            "items": {
+                                "type": "array",
+                                "items": { "type": "number" },
+                                "minItems": 2,
+                                "maxItems": 2,
+                            },
+                        },
+                        "description": "Optional closed inner hole loops as arrays of [u, v] points strictly inside the outer profile.",
+                    },
+                    "constraints": {
+                        "type": "array",
+                        "items": constraint_schema(),
+                        "description": "Optional sketch constraints solved on the outer profile before revolution; indices are 0-based on the normalized profile.",
+                    },
+                    "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the revolved solid with an active model; defaults to fuse. The first feature must use fuse." },
+                    "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Revolution axis lying on the sketch plane." },
+                    "angle_deg": number("Sweep angle in degrees in (0, 360]; defaults to 360."),
+                })),
+                "required": ["plane", "profile", "axis"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "geometry_loft".to_string(),
+            description: "Loft a solid through at least two closed 2D sketch sections placed on parallel offset planes of an origin plane, optionally combining with the active model via fuse (default), cut, or common. Each section has an offset along the plane normal, a closed [u, v] profile with the same point count and winding direction, and optional strictly-inside hole loops with matching counts. Use ruled=true for ruled surfaces between sections or false for smoothed lofting; sections must be strictly ordered by increasing offset.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": with_deflection(json!({
+                    "plane": { "type": "string", "enum": ["xy", "yz", "zx"], "description": "Sketch plane whose normal offsets each section." },
+                    "sections": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 32,
+                        "items": loft_section_schema(),
+                        "description": "Ordered loft sections with increasing offset along the plane normal.",
+                    },
+                    "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the lofted solid with an active model; defaults to fuse. The first feature must use fuse." },
+                    "ruled": { "type": "boolean", "description": "Use ruled surfaces between sections when true; defaults to false (smoothed loft)." },
+                })),
+                "required": ["plane", "sections"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "geometry_path_sweep".to_string(),
+            description: "Sweep a closed 2D sketch profile along an open planar polyline path on an origin plane, optionally combining with the active model via fuse (default), cut, or common. Profile points [a, b] are in the cross-section frame at the path start: a runs along the in-plane left normal of the initial path tangent and b runs along the sketch plane normal; each station uses the local tangent frame. Profile constraints solve before building, holes are cut through the swept body, and ruled=true creates faceted station transitions (default smoothed).".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": with_deflection(json!({
+                    "plane": { "type": "string", "enum": ["xy", "yz", "zx"], "description": "Sketch plane containing the path; the plane normal is the second cross-section axis." },
+                    "profile": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 257,
+                        "items": {
+                            "type": "array",
+                            "items": { "type": "number" },
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        "description": "Closed cross-section profile [a, b] relative to each path station.",
+                    },
+                    "path": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 64,
+                        "items": {
+                            "type": "array",
+                            "items": { "type": "number" },
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        "description": "Open polyline path [u, v] in the sketch plane's local axes.",
+                    },
+                    "holes": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 257,
+                            "items": {
+                                "type": "array",
+                                "items": { "type": "number" },
+                                "minItems": 2,
+                                "maxItems": 2,
+                            },
+                        },
+                        "description": "Optional closed inner hole loops in the cross-section frame.",
+                    },
+                    "constraints": {
+                        "type": "array",
+                        "items": constraint_schema(),
+                        "description": "Optional sketch constraints solved on the cross-section profile before sweeping.",
+                    },
+                    "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the swept solid with an active model; defaults to fuse. The first feature must use fuse." },
+                    "ruled": { "type": "boolean", "description": "Use ruled station transitions when true; defaults to false (smoothed sweep)." },
+                })),
+                "required": ["plane", "profile", "path"],
                 "additionalProperties": false,
             }),
         },
@@ -171,6 +345,67 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
                     "width": { "type": "integer", "minimum": 64, "maximum": 2048, "description": "Capture width in pixels; defaults to 480." },
                     "height": { "type": "integer", "minimum": 64, "maximum": 2048, "description": "Capture height in pixels; defaults to 360." },
                 },
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "parameter_set".to_string(),
+            description: "Add or update a named document parameter expression and replay bound feature dimensions. Expressions support numbers, + - * / ^, parentheses, constant pi, functions sqrt, abs, sin, cos, tan, floor, ceil, round, min, max, pow, and references to other document parameters. Changing a parameter re-evaluates all feature bindings and rebuilds the model atomically.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Parameter name: a letter or underscore followed by letters, digits, or underscores." },
+                    "expression": { "type": "string", "description": "Expression such as 4 / 2, width * 0.5, or sqrt(area)." },
+                },
+                "required": ["name", "expression"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "parameter_list".to_string(),
+            description: "List document parameters with their expressions and evaluated values, plus feature parameter bindings.".to_string(),
+            parameters: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        },
+        ToolDefinition {
+            name: "parameter_delete".to_string(),
+            description: "Delete a named document parameter when no other parameter or feature binding references it.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Existing parameter name to delete." },
+                },
+                "required": ["name"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "feature_bind".to_string(),
+            description: "Bind one feature parameter to an expression over document parameters so every parameter change re-evaluates the value and replays the feature chain. Scalar parameters: width, depth, height, radius, top_radius, major_radius, minor_radius, hole_radius, distance, thickness, ltx, angle_deg. Vector components (boolean/transform/pattern/sweep): translate_x, translate_y, translate_z, rotate_x, rotate_y, rotate_z. Integer parameters (pattern count, sweep steps): count, steps; expressions must evaluate to whole numbers. Revolve axis selector: axis, where 1 = x, 2 = y, 3 = z. Sketch constraint dimensions (extrude/revolve/path_sweep): constraint_<1-based index>_value, valid only for length, distance, or angle constraints. A bound feature parameter cannot be changed with feature_edit until unbound.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 1, "description": "1-based feature history index." },
+                    "id": { "type": "string", "description": "Stable feature id such as F-001." },
+                    "target_name": { "type": "string", "description": "Assigned feature name." },
+                    "parameter": { "type": "string", "description": "Feature parameter name to bind, such as width, translate_x, count, or axis." },
+                    "expression": { "type": "string", "description": "Expression over document parameters or numeric literals." },
+                },
+                "required": ["parameter", "expression"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "feature_unbind".to_string(),
+            description: "Remove a feature parameter binding, freezing its current evaluated value into the feature literal before replaying.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "index": { "type": "integer", "minimum": 1, "description": "1-based feature history index." },
+                    "id": { "type": "string", "description": "Stable feature id such as F-001." },
+                    "target_name": { "type": "string", "description": "Assigned feature name." },
+                    "parameter": { "type": "string", "description": "Feature parameter name to unbind." },
+                },
+                "required": ["parameter"],
                 "additionalProperties": false,
             }),
         },

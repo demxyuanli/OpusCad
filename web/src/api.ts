@@ -9,6 +9,7 @@ import type {
   FeatureEditInput,
   FeatureEditResponse,
   HarnessSnapshot,
+  ParameterUpdateResponse,
   ProviderConfigInput,
   ProviderProbe,
   PublicProviderConfig,
@@ -79,6 +80,39 @@ export function editDocumentFeature(
   edit: FeatureEditInput,
 ): Promise<FeatureEditResponse> {
   return invoke<FeatureEditResponse>("edit_document_feature", { index, edit });
+}
+
+export function setDocumentParameter(
+  name: string,
+  expression: string,
+): Promise<ParameterUpdateResponse> {
+  return invoke<ParameterUpdateResponse>("set_document_parameter", { name, expression });
+}
+
+export function removeDocumentParameter(name: string): Promise<ParameterUpdateResponse> {
+  return invoke<ParameterUpdateResponse>("remove_document_parameter", { name });
+}
+
+export function bindDocumentFeatureParameter(
+  index: number,
+  parameter: string,
+  expression: string,
+): Promise<ParameterUpdateResponse> {
+  return invoke<ParameterUpdateResponse>("bind_document_feature_parameter", {
+    index,
+    parameter,
+    expression,
+  });
+}
+
+export function unbindDocumentFeatureParameter(
+  index: number,
+  parameter: string,
+): Promise<ParameterUpdateResponse> {
+  return invoke<ParameterUpdateResponse>("unbind_document_feature_parameter", {
+    index,
+    parameter,
+  });
 }
 
 export function saveProjectFile(name: string): Promise<SandboxListing> {

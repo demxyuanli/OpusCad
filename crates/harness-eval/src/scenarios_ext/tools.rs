@@ -3,9 +3,9 @@
 use serde_json::json;
 
 use super::plans::{
-    capture_script, preload_box, query_feature_script, query_scenario_script, recovery,
-    recovery_capture_plan, recovery_plugin_plan, recovery_query_plan,
-    recovery_standard_view_plan, scripted, step,
+    capture_script, preload_box, preload_step_fixture, query_feature_script,
+    query_scenario_script, recovery, recovery_capture_plan, recovery_plugin_plan,
+    recovery_query_plan, recovery_standard_view_plan, scripted, step,
 };
 use crate::executor::{ApprovalPolicy, FaultSpec, FaultTarget};
 use crate::scenarios::Scenario;
@@ -13,6 +13,7 @@ use crate::verification::{
     verify_capture_front,
     verify_capture_iso,
     verify_capture_recovery,
+    verify_display_modes,
     verify_plugin_recovery,
     verify_plugin_tools,
     verify_query_inspection,
@@ -21,6 +22,8 @@ use crate::verification::{
     verify_query_topology_recovery,
     verify_standard_view_recovery,
     verify_standard_views,
+    verify_step_import_recovery,
+    verify_step_import_views,
 };
 
 pub(super) fn tool_scenarios() -> Vec<Scenario> {
@@ -153,6 +156,67 @@ pub(super) fn tool_scenarios() -> Vec<Scenario> {
             preload: Some(preload_box),
             recovery: true,
             verify: verify_capture_recovery,
+        },
+        Scenario {
+            id: "step_import_views",
+            title: "Import an external STEP file, switch standard views, and capture it",
+            prompts: vec!["Import the STEP file and inspect it"],
+            provider: scripted(vec![vec![
+                step(
+                    "file_import",
+                    json!({ "path": "imports/fixture.step", "format": "step" }),
+                ),
+                step("viewport_set_standard_view", json!({ "view": "iso" })),
+                step("viewport_set_standard_view", json!({ "view": "front" })),
+                step(
+                    "viewport_capture",
+                    json!({ "width": 320, "height": 240 }),
+                ),
+            ]]),
+            approval: ApprovalPolicy::ApproveAll,
+            faults: Vec::new(),
+            preload: Some(preload_step_fixture),
+            recovery: false,
+            verify: verify_step_import_views,
+        },
+        Scenario {
+            id: "viewport_display_modes",
+            title: "Switch through shaded, wireframe, and hidden-line display modes",
+            prompts: vec!["Show the model in wireframe and hidden line"],
+            provider: scripted(vec![vec![
+                step(
+                    "geometry_build_box",
+                    json!({ "width": 4.0, "depth": 3.0, "height": 2.0 }),
+                ),
+                step(
+                    "viewport_set_display_mode",
+                    json!({ "mode": "shaded_with_edges" }),
+                ),
+                step("viewport_set_display_mode", json!({ "mode": "wireframe" })),
+                step("viewport_set_display_mode", json!({ "mode": "hidden_line" })),
+            ]]),
+            approval: ApprovalPolicy::ApproveAll,
+            faults: Vec::new(),
+            preload: None,
+            recovery: false,
+            verify: verify_display_modes,
+        },
+        Scenario {
+            id: "recovery_step_import",
+            title: "Recover from a missing import path with a valid STEP import",
+            prompts: vec!["Import the STEP file"],
+            provider: recovery(
+                step("file_import", json!({ "path": "imports/missing.step" })),
+                step(
+                    "file_import",
+                    json!({ "path": "imports/fixture.step", "format": "step" }),
+                ),
+            ),
+            approval: ApprovalPolicy::ApproveAll,
+            faults: Vec::new(),
+            preload: Some(preload_step_fixture),
+            recovery: true,
+            verify: verify_step_import_recovery,
         },
         Scenario {
             id: "plugin_tools",

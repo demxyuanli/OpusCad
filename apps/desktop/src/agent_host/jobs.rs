@@ -90,6 +90,17 @@ pub(super) fn spawn_agent_job(
                 )),
             };
             if let Some(message) = failure {
+                // A panic can escape while a tool or plan entry is still in
+                // flight; finalize those entries so nothing stays spinning.
+                for entry in snapshot.timeline.iter_mut() {
+                    let in_flight = matches!(entry.kind.as_str(), "tool" | "plan")
+                        && matches!(entry.status.as_str(), "running" | "pending");
+                    if in_flight {
+                        entry.status = "error".to_string();
+                        entry.meta = "failed".to_string();
+                        entry.output = message.clone();
+                    }
+                }
                 snapshot.busy = false;
                 snapshot.push_entry(TimelineEntry {
                     kind: "assistant".to_string(),

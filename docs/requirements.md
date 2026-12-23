@@ -32,7 +32,7 @@
 - OpenAI 兼容流式对话与函数调用（工具调用）适配层，含 SSE 流解析、非流式回退、思维链字段兼容。
 - 内置本地回退模型提供方（英文确定性意图解析）。
 - B-Rep 基础几何体：长方体、圆柱、球、圆锥/圆台、圆环、带通孔板、直角楔形（`Feature::Wedge` / `MakeWedge`）。
-- B-Rep 特征建模：布尔运算（cut / fuse / common）、几何变换（平移 / 绕 X、Y、Z 轴旋转）、圆角（`Feature::Fillet`）、倒角（`Feature::Chamfer` / `MakeChamfer`）、抽壳（`Feature::Shell`，按厚度内偏移并切开开口面）、阵列（`Feature::Pattern`）、镜像（`Feature::Mirror`）与扫掠（`Feature::Sweep`）。
+- B-Rep 特征建模：布尔运算（cut / fuse / common）、几何变换（平移 / 绕 X、Y、Z 轴旋转）、圆角（`Feature::Fillet`）、倒角（`Feature::Chamfer` / `MakeChamfer`）、抽壳（`Feature::Shell`，按厚度内偏移并切开开口面）、二维草图拉伸/旋转（`Feature::Extrude` / `Feature::Revolve`，支持草图约束求解、多内孔闭环与 `fuse` / `cut` / `common` 操作）、草图放样（`Feature::Loft`）、沿路径扫掠（`Feature::PathSweep`）、阵列（`Feature::Pattern`）、镜像（`Feature::Mirror`）与扫掠（`Feature::Sweep`）。
 - 稳定特征标识与命名：每个特征拥有 `F-nnn` 形式的 `FeatureId` 与可选名称，`feature_edit` 支持按 1-based 索引、`id` 或 `name` 定位并重放整条特征链。
 - 只读查询与视图：`query_measure`（体积/面积/质心/包围盒/拓扑计数）、`query_topology`（面边索引与几何）、`query_section`（轴对齐剖切）、标准视图预设与视口截图 `viewport_capture`。
 - Agent 协作模型 2.0：Ask / Plan / Build / Inspect 四种工作模式与写工具边界；规划模式先提出计划并等待用户确认；每回合生成命名检查点 `CP-nn`，支持整轮回退；统一工具结果信封（`ok` / `metrics` / `verification` / `history` / `hints` / `docs` / `checkpoint`）；上下文组装器注入模式规则、活动检查点、计划状态、选中实体与最近视口截图；几何或工具失败时在有限预算内进行结构化自纠错。
@@ -40,17 +40,17 @@
 - 参数化特征历史、顺序重放、特征参数编辑（`feature_edit`）。
 - 多文档标签页：每个标签独立文档、特征历史与撤销 / 重做栈（最多 64 步），支持新建、切换、关闭活动标签并同步视口。
 - STEP / BREP 导入，STEP / STL / OBJ / BREP 导出。
-- `.3dxproj` 工程文件（v3）保存与加载，并兼容 v1 / v2 工程加载与升级保存（含导入模型相对路径重放、稳定特征 ID 与特征名迁移）。
+- `.3dxproj` 工程文件（v5）保存与加载，包含特征历史、稳定特征 ID/名称、参数定义与特征绑定、草图拉伸/旋转特征，并兼容 v1 / v2 / v3 / v4 工程加载与升级保存（含导入模型相对路径重放、稳定特征 ID 与特征名迁移）。
 - 沙箱工作区（`exports` / `imports` / `projects` / `captures` / `plugins` / `sessions`）与高危工具人工审批；工程浏览器按时间间隔、窗口聚焦与回合结束后增量比对刷新。
 - 会话与检查点 SQLite 持久化：`sandbox/sessions/sessions.db`（`sessions` / `messages` / `timeline_entries` / `workspaces` / `checkpoints` / `checkpoint_index` / `sessions_fts` / `meta` 表，schema v2）统一保存活动会话快照、消息、时间线、多标签文档工作区、检查点文档、检查点元数据索引、全文搜索索引与归档会话，启动时恢复并在恢复时清理悬挂的待确认计划；首次打开自动迁移旧版 JSON 会话文件并清理已迁移文件，旧版 v1 数据库自动升级并重建索引；支持会话全文搜索、`VACUUM INTO` 在线数据库备份，以及备份列表校验、恢复前自动安全备份、在线恢复（含状态/工作区/视口同步与失败回滚）和备份删除。
 - Schema 驱动插件引擎（`harness-plugin`）：从 `sandbox/plugins/*.json` 加载 manifest 注册新工具与审批策略，不改动 Agent 主循环；提供 `plugin_echo` / `plugin_sum` 示例处理器、MCP `tools/list` manifest 转换桥，以及外部 MCP stdio 客户端传输（`format = "3dexplorer-mcp-server"`，支持 `{exe}` 可执行路径占位符、`initialize` / `notifications/initialized` / `tools/list` / `tools/call` 握手桥接、默认 `confirm` 审批、超时与子进程关闭清理）和内置 `--mcp-echo-server` 确定性参考服务器。
 - 原生嵌入 3D 视口、6 种显示模式、7 个标准视图预设、3 个示例场景、CAD 网格呈现、环绕/缩放/拾取、相机复位、离屏 PNG 截图。
 - 前端工作台：无边框标题栏、可折叠导航轨、工作模式切换、计划确认、检查点芯片与回退、文档标签栏、Agent 时间线、审批卡片、模型树与 B-Rep 属性、原始参数面板、可视化特征树与直接参数编辑表单、工作区面板、Evaluation 评测面板、运行时与工具列表、状态栏、提供方设置弹窗、设置弹窗（English / 简体中文界面语言切换，主题配色、强调色、字号、字体族，实时预览并本地持久化）、标题栏“?”帮助弹窗（快速上手 / 工具参考 / 设计蓝图）。
-- 自动化 CAD Agent 评测与回归基准（`harness-eval`）：无头工具执行器、58 个内置场景（覆盖 R1–R4 特征、查询、视图、截图、插件、外部 MCP stdio 工具/拒绝/错误恢复、检查点回滚、会话归档恢复回滚、搜索索引与数据库备份及备份恢复生命周期与故障恢复）、确定性故障注入与自纠正恢复评测、JSON 报告、可复现基线对比与结构化漂移报告（`--drift-report`），并集成桌面 Evaluation 面板。
+- 自动化 CAD Agent 评测与回归基准（`harness-eval`）：无头工具执行器、100 个内置场景（覆盖 R1–R4 特征、参数表达式与绑定重放/守卫/恢复、向量分量/整数/旋转轴参数绑定与非法值回滚、草图拉伸与旋转及其编辑/融合/多内孔/切除/求交/恢复/参数绑定、草图约束求解（平行/垂直/相切/长度/距离/角度）、约束参数绑定与回滚、放样、路径扫掠、查询、视图、截图、外部 STEP 导入后标准视图切换/截图与缺失路径恢复、显示模式切换、插件、外部 MCP stdio 工具/拒绝/错误恢复、检查点回滚、会话归档恢复回滚、搜索索引与数据库备份及备份恢复生命周期与故障恢复）、确定性故障注入与自纠正恢复评测、JSON 报告、可复现基线对比与结构化漂移报告（`--drift-report`），并集成桌面 Evaluation 面板。
 
 ### 2.2 范围外（当前未实现）
 
-- 草图约束求解、NURBS 曲面造型、装配体与多体运动学、直接参数表达式求值。
+- NURBS 曲面造型、装配体与多体运动学。
 - 多文档仅共享单一原生视口（只显示活动标签的模型），不提供多视口分屏。
 - 3D 视口中的直接特征编辑/拖拽手柄（特征参数编辑通过 Parameters 面板特征树表单或 Agent 提示/工具调用完成）。
 - 非 Windows 平台运行时的原生视口嵌入、原生文件对话框与资源管理器打开（平台抽象层已分层，非 Windows 路径明确返回不支持错误）。
@@ -64,7 +64,7 @@
 | Agent 循环 | 单轮用户提示驱动的一次多步推理/工具执行流程，由 `run_turn` 实现。 |
 | 提供方（Provider） | 实现 `ModelProvider` 的模型后端：`openai` 兼容流式后端或 `local` 本地回退。 |
 | 工具（Tool） | Agent 可调用的原子能力，规范名为 `namespace_action`，界面显示为 `namespace.action`。 |
-| 特征（Feature） | 参数化文档历史中的一步建模指令：Primitive / Boolean / Transform / Fillet / Chamfer / Shell / Wedge / Pattern / Mirror / Sweep / Import。 |
+| 特征（Feature） | 参数化文档历史中的一步建模指令：Primitive / Boolean / Transform / Fillet / Chamfer / Shell / Wedge / Pattern / Mirror / Sweep / Extrude / Revolve / Loft / PathSweep / Import。 |
 | 特征标识（FeatureId） | 稳定的 `F-nnn` 特征编号，与可选名称共同支持按标识编辑、重放与迁移，不依赖位置序号。 |
 | 工作模式（AgentMode） | Ask（只读问答）/ Plan（只读调查后提议，写操作需确认）/ Build（默认完整建模）/ Inspect（只读测量与视图）。 |
 | 检查点（Checkpoint） | 每个 Agent 回合开始时创建的命名恢复点 `CP-nn`，保存时间线与活动文档快照，支持整轮回退。 |
@@ -143,6 +143,9 @@
 | FR-GEO-11 | P0 | 支持抽壳特征 `Feature::Shell`：给定正厚度与至少一个 0-based 开口面索引，先构建内偏移体并与外形状做布尔差得到空心体，再按开口面法向切出开口；开口面索引越界、厚度过大或偏移失效返回特征定位错误；结果必须通过五项验证。 | 4×3×2 盒体 t=0.2 开口面 0 后体积约 8.192（9.024 空心体减去 0.832 开口壁）；编辑厚度/开口面后重放体积与拓扑正确。 |
 | FR-GEO-12 | P0 | 支持直角楔形首特征 `Feature::Wedge`（`MakeWedge`）：参数 `dx` / `dy` / `dz` 为有限正数，`ltx ∈ [0, dx]`，可构建并作为首特征重放与编辑。 | 楔形构建有效、体积符合 `dy * dz * (dx + ltx) / 2` 且编辑参数联动更新。 |
 | FR-GEO-13 | P0 | 支持阵列 `Feature::Pattern`、镜像 `Feature::Mirror` 与扫掠 `Feature::Sweep`：阵列按步进平移/旋转复制并融合（count 2–64）；镜像按 `xy` / `yz` / `zx` 原点平面镜像，可选融合原件；扫掠按步进变换序列复制并融合（steps 2–64）；多步变换要求非零平移或旋转。 | 各特征生成有效融合实体、体积按实例数增长、可编辑重放；非法数量/零变换/非法平面返回明确错误。 |
+| FR-GEO-14 | P0 | 支持草图拉伸 `Feature::Extrude` 与草图旋转 `Feature::Revolve`：在原点平面（`xy` / `yz` / `zx`）上以 `[u, v]` 闭合多边形轮廓（3–256 个非重合顶点，重复闭合点自动去除，鞋带面积非零）构造面并分别经 dogs `make_prism_solid_from_profile2d` / `make_revol_solid_from_profile2d` 生成外实体；本地 `(u, v)` 映射为 `(X, Y)` / `(Y, Z)` / `(Z, X)`；拉伸 `height` 为有限非零沿法向距离；旋转 `angle_deg ∈ (0, 360]`，旋转轴 `x` / `y` / `z` 必须位于草图平面内且轮廓与内孔不得跨越旋转轴。支持最多 16 个内孔闭环 `holes`（每个 3–256 点，含外轮廓总点数 ≤ 1024；顶点与边中点必须严格位于外轮廓内部、孔之间不重叠或相接），重放时逐个对内孔拉伸/旋转体执行布尔差集；`operation` 默认 `fuse`，后续特征可按 `cut` / `common` 与活动模型做布尔切除或求交，首特征仅允许 `fuse`。外轮廓支持可选草图约束 `constraints`（见 FR-GEO-15）。两者支持 `feature_edit` 编辑平面、轮廓、约束、内孔（空数组清空）、操作类型、高度/轴、角度。 | 4×3 矩形沿 XY 拉伸 h=2 体积 24.000；r=1..3 环形矩形绕 X 轴旋转 360° 体积约 50.265、180° 约 25.133；带 2×2 内孔的 4×4 板厚 2 体积 24.000，改为双孔体积 28.000，清空内孔体积 32.000；带内孔旋转体体积约 37.699；长方体上拉伸切除体积 20.000、求交体积 4.000；外轮廓外的内孔、非法轮廓、平面外旋转轴被拒绝且可恢复；编辑高度/角度/内孔重放体积正确。 |
+| FR-GEO-15 | P0 | 支持草图约束求解：`SketchConstraint` 支持 `parallel` / `perpendicular`（两不同 0-based 边）、`tangent`（两相邻边在公共顶点处 G1 相切连续，即共线同向）、`length`（一条边目标长度，正数）、`distance`（两不同顶点目标距离，正数）与 `angle`（两不同边有向夹角，`angle_deg ∈ [-360, 360]`）；约束作用于规范化后的外轮廓（去重闭合点后），最多 32 条。采用确定性的最小范数 Gauss-Newton 迭代（阻尼正则化、数值雅可比、步长限幅）调整轮廓点，收敛后重新规范化校验非退化与正面积；越界索引、非相邻 tangent、重复边、非正尺寸、冲突/过约束或收敛失败返回明确错误。 | 4 点近似矩形轮廓经垂直/平行/长度/距离约束求解后拉伸体积 24.000；5 点带折线接缝轮廓经 tangent 约束求解后拉伸体积 32.000；冲突约束被拒绝且文档不变；非法索引/非相邻 tangent 可恢复。 |
+| FR-GEO-16 | P0 | 支持草图驱动放样 `Feature::Loft` 与沿路径扫掠 `Feature::PathSweep`：`loft` 在原点平面法向的多个平行偏移平面上接收 2–32 个截面（`offset` 严格递增、各截面外轮廓正点数与绕向一致、最高 16 个内孔且孔数/每孔点数在所有截面一致），经 dogs `BRepOffsetAPI_ThruSections` 构建外放样实体并逐个对内孔放样体布尔差集；`path_sweep` 接收 2–64 点开放平面折线路径与闭合截面轮廓（`[a, b]` 相对路径站点：`a` 沿初始切线在平面内的左法向，`b` 沿平面法向，站点切线折中平均），在折线站点生成截面导线并经 `ThruSections` 扫掠并按内孔差集。两者支持 `ruled` 直纹/平滑选项、`operation`（`fuse` / `cut` / `common`，首特征仅 `fuse`）、可选外轮廓约束、`feature_edit`（平面/截面/路径/轮廓/内孔/约束/操作/`ruled`）与工程持久化。 | 2×2 到 4×4 截面偏移 0→2 放样体积约 18.667，偏移改 4 后约 37.333；4×4 截面带 2×2 内孔放样偏移 2 体积 24.000；路径 (0,0)→(4,0) 的 1×1 截面扫掠体积 4.000，改为 (0,0)→(6,0) 后体积 6.000；折线路径扫掠通过验证；非法截面顺序被拒绝并可恢复。 |
 
 ### 5.4 几何验证（FR-VER）
 
@@ -155,13 +158,17 @@
 
 | 编号 | 优先级 | 需求描述 | 验收要点 |
 | --- | --- | --- | --- |
-| FR-HIS-01 | P0 | 文档以有序特征列表表示，支持 `primitive`（仅允许作为首特征）、`wedge`（仅允许作为首特征）、`boolean`、`transform`、`fillet`、`chamfer`、`shell`、`pattern`、`mirror`、`sweep`、`import`（仅允许作为首特征，记录相对沙箱路径与格式用于重放）。每个特征拥有稳定 `FeatureId`（`F-nnn`）与可选名称；历史查询返回每条特征的编号、ID、名称、类型、标签、可编辑标志以及完整特征详情 `detail`。 | `document_history` 返回正确编号、ID、名称、类型、标签、可编辑标志与详情；新特征自动分配递增 ID。 |
+| FR-HIS-01 | P0 | 文档以有序特征列表表示，支持 `primitive`（仅允许作为首特征）、`wedge`（仅允许作为首特征）、`extrude` / `revolve` / `loft` / `path_sweep`（可作为首特征或后续按 `fuse` / `cut` / `common` 组合的特征；拉伸/旋转/路径扫掠外轮廓支持可选约束）、`boolean`、`transform`、`fillet`、`chamfer`、`shell`、`pattern`、`mirror`、`sweep`、`import`（仅允许作为首特征，记录相对沙箱路径与格式用于重放）。每个特征拥有稳定 `FeatureId`（`F-nnn`）与可选名称；历史查询返回每条特征的编号、ID、名称、类型、标签、可编辑标志以及完整特征详情 `detail`。 | `document_history` 返回正确编号、ID、名称、类型、标签、可编辑标志与详情；新特征自动分配递增 ID。 |
 | FR-HIS-02 | P0 | 重放从首特征构建基形状，顺序执行后续特征；任一步失败则整个重放原子失败，错误信息包含 `feature {index} ({label}): {reason}`。 | 失败不改变文档现有特征与形状。 |
-| FR-HIS-03 | P0 | `feature_edit` 支持按 1-based 索引、`id` 或 `name` 定位目标特征，修改指定参数；primitive / wedge 仅接受尺寸字段；布尔、变换、圆角、倒角、抽壳、阵列、镜像、扫掠接受各自参数；仅传 `name` 时重命名特征；导入特征不可编辑。修改后验证参数并重放整个特征链。 | 编辑较早特征会联动更新所有下游结果；按 `F-002` 或自定义名称可编辑/重命名目标。 |
+| FR-HIS-03 | P0 | `feature_edit` 支持按 1-based 索引、`id` 或 `name` 定位目标特征，修改指定参数；primitive / wedge 仅接受尺寸字段；extrude 接受 `plane` / `profile` / `holes` / `constraints` / `operation` / `height`，revolve 接受 `plane` / `profile` / `holes` / `constraints` / `operation` / `axis` / `angle_deg`，loft 接受 `plane` / `sections` / `operation` / `ruled`，path_sweep 接受 `plane` / `profile` / `holes` / `constraints` / `path` / `operation` / `ruled`；布尔、变换、圆角、倒角、抽壳、阵列、镜像、扫掠接受各自参数；仅传 `name` 时重命名特征；导入特征不可编辑。修改后验证参数并重放整个特征链。 | 编辑较早特征会联动更新所有下游结果；按 `F-002` 或自定义名称可编辑/重命名目标。 |
 | FR-HIS-04 | P0 | 编辑失败（越界、无字段、参数非法、重放/布尔失败等）时文档保持原状态，错误定位到具体特征。 | 失败编辑后历史与视口均不变。 |
 | FR-HIS-05 | P1 | 编辑已导入的文档（首特征为 `import`）时使用缓存的导入基形状，无需重新解析源文件即可重放下游特征。 | 导入模型后编辑布尔/变换特征成功。 |
 | FR-HIS-06 | P0 | 首特征为原语或导入以外的特征、后续出现原语或导入特征、变换为单位变换、导入文件缺失或路径逃逸均返回明确错误。 | 错误可被模型理解并修正。 |
 | FR-HIS-07 | P0 | 提供 Tauri 命令 `edit_document_feature(index, edit)` 供前端直接编辑特征：复用 `CadDocument::edit_feature` 重放并执行五项几何验证，验证通过后推送视口并提交活动标签文档（进入该标签撤销栈、清空重做栈），返回 `{ edited_feature, shape, volume, surface_area, verification, history, workspace }`；任何失败返回错误且文档、视口、撤销栈不变。 | 命令成功时视口与历史联动更新且可撤销；失败时状态不变并返回特征定位错误或验证失败摘要。 |
+| FR-HIS-08 | P0 | 文档级命名参数（`ParameterDef { name, expression }`，最多 64 个）：名称须以字母或下划线开头、仅含字母/数字/下划线、长度 ≤32 且不得为保留标识符；表达式解析支持数值、`+ - * / ^`、括号、常量 `pi`、函数 `sqrt` / `abs` / `sin` / `cos` / `tan` / `floor` / `ceil` / `round` / `min` / `max` / `pow` 与参数引用；按依赖拓扑求值，使用三色 DFS 检测循环并返回 `parameter cycle detected: a -> b -> a` 等路径，未知参数引用与非法表达式返回明确错误；参数修改失败时文档保持原状态。 | 定义 `p1 = 4 / 2`、`width = p1 * 3` 后取值范围正确；循环、未知引用与非法表达式被拒绝且不污染已有参数。 |
+| FR-HIS-09 | P0 | 特征参数绑定（`ParameterBinding { feature, parameter, expression }`，最多 128 个）：支持 12 个标量参数（`width` / `depth` / `height` / `radius` / `top_radius` / `major_radius` / `minor_radius` / `hole_radius` / `distance` / `thickness` / `ltx` / `angle_deg`）、6 个向量分量（`translate_x` / `translate_y` / `translate_z` / `rotate_x` / `rotate_y` / `rotate_z`，作用于 boolean / transform / pattern / sweep）、2 个整数参数（`count` / `steps`，表达式须求值为整数）、旋转轴选择器（`axis`，1 = x、2 = y、3 = z）以及草图约束尺寸绑定（`constraint_<1-based index>_value`，作用于 extrude / revolve / path_sweep 的 length / distance / angle 约束）绑定到表达式；重放前按当前参数值求值并应用到特征副本（向量分量保留其余分量字面量，约束绑定克隆约束列表后替换目标尺寸），再重放整条特征链并执行五项验证；参数或绑定变化原子重建几何；已绑定参数禁止被 `feature_edit` 直接修改（向量分量绑定同时保护对应 `translate` / `rotate_deg` 编辑，约束绑定保护对应特征的 `constraints` 整体编辑）并提示改参数或先解绑；解除绑定将当前求值结果冻结为特征字面量。 | 修改上游参数后绑定尺寸、平移/旋转分量、阵列数量/扫掠步数与旋转轴随动重放；约束长度绑定修改参数后驱动约束求解重放；直接编辑已绑定字段被拒绝；整数绑定拒绝小数并提示使用 `floor` / `round`，非法轴选择器与平面外轴回滚；解绑后字面量保留原值；几何失败时参数与绑定回滚。 |
+| FR-HIS-10 | P0 | 提供 Agent 工具 `parameter_set`（新增/更新参数并原子重放）、`parameter_list`（列出参数、表达式、求值结果与绑定；Ask/Inspect 只读模式允许）、`parameter_delete`（删除未被其他参数或绑定引用的参数）、`feature_bind`（按索引/ID/名称绑定特征标量、向量分量、整数、旋转轴或 `constraint_<index>_value` 约束尺寸）与 `feature_unbind`（解绑并冻结数值）。 | 工具输出包含 `parameter` / `expression` / `value` / `binding_value` / `deleted_parameter` 等字段与重建指标；违规删除、无效绑定和未知参数引用返回明确错误。 |
+| FR-HIS-11 | P0 | 提供 Tauri 命令 `set_document_parameter` / `remove_document_parameter` / `bind_document_feature_parameter` / `unbind_document_feature_parameter`：复用文档参数 API，经五项几何验证后推送视口并提交活动标签（进入撤销栈），返回 `{ shape, volume, surface_area, verification, history, workspace }`；前端“参数”Dock 提供文档参数列表、新增/编辑/删除、特征绑定列表与解绑，FeatureEditor 为当前特征可绑定参数（标量、向量分量、整数、旋转轴与草图约束尺寸）提供表达式输入与绑定/解绑操作，并支持编辑草图约束、路径点、放样截面与 `ruled`。 | 面板操作即时刷新参数与绑定并重放视口；失败显示错误且模型与历史不变。 |
 
 ### 5.6 文档历史撤销与重做（FR-UNDO）
 
@@ -185,8 +192,8 @@
 
 | 编号 | 优先级 | 需求描述 | 验收要点 |
 | --- | --- | --- | --- |
-| FR-PRJ-01 | P0 | 工程文件为 JSON，字段：`format = "3dexplorer-cad-project"`、`version = 3`（新增稳定特征 ID/名称与楔形、倒角、抽壳、阵列、镜像、扫掠特征）、`deflection`、`features`、`feature_ids`、`feature_names`、`next_feature_id`；加载兼容 `version = 1 / 2 / 3` 工程并在重新保存时升级为 v3（缺失 ID/名称时自动补齐）；文件名以 `.3dxproj` 结尾，名称规则同导出文件名（禁止路径分隔符、非法字符、保留设备名）。 | 保存后 `projects` 列出该文件且字节数大于 0；v1/v2 工程可加载重放并升级保存为 v3。 |
-| FR-PRJ-02 | P0 | 加载工程校验格式与版本（`1 <= version <= 3`），解析特征并使用沙箱根作为导入根目录重放（导入特征使用相对路径），通过验证后呈现并提交到活动标签文档（可撤销），活动标签标题更新为工程文件名（不含扩展名）。 | 跨会话加载后特征历史、几何指标与保存前一致。 |
+| FR-PRJ-01 | P0 | 工程文件为 JSON，字段：`format = "3dexplorer-cad-project"`、`version = 5`（新增草图 `extrude` / `revolve` / `loft` / `path_sweep` 特征及其可选 `holes`、`constraints`、`sections`、`path`、`ruled` 与 `operation` 字段，同时包含稳定特征 ID/名称、命名参数 `parameters` 与特征绑定 `bindings`）、`deflection`、`features`、`feature_ids`、`feature_names`、`next_feature_id`；加载兼容 `version = 1 / 2 / 3 / 4 / 5` 工程并在重新保存时升级为 v5（缺失 ID/名称时自动补齐）；文件名以 `.3dxproj` 结尾，名称规则同导出文件名（禁止路径分隔符、非法字符、保留设备名）。 | 保存后 `projects` 列出该文件且字节数大于 0；v1/v2/v3/v4 工程可加载重放并升级保存为 v5；v5 工程保存草图特征、约束、放样/路径扫掠特征、参数定义与绑定。 |
+| FR-PRJ-02 | P0 | 加载工程校验格式与版本（`1 <= version <= 5`），解析特征、约束、参数与绑定并使用沙箱根作为导入根目录重放（导入特征使用相对路径），通过验证后呈现并提交到活动标签文档（可撤销），活动标签标题更新为工程文件名（不含扩展名）；加载后修改参数仍可触发绑定特征与约束重算。 | 跨会话加载后特征历史、约束、参数、绑定、几何指标与保存前一致，加载后可继续调参重放。 |
 | FR-PRJ-03 | P0 | 工程加载路径必须解析到 `projects` 目录内部；支持裸文件名、`projects/xxx.3dxproj` 相对路径及无扩展名自动补全。 | 指向其他目录或 `..` 的路径被拒绝。 |
 | FR-PRJ-04 | P0 | Agent 工具 `project_save` / `project_load` 需用户审批；前端 Workspace 面板提供“Save current”与“Load”直接操作（用户显式触发，不走 Agent 审批）。 | Agent 路径弹出审批卡片；UI 按钮直接保存/加载。 |
 | FR-PRJ-05 | P1 | 保存无活动文档时返回 `no active CAD document to save`；加载失败不得改变当前文档。 | 错误后原文档保持。 |
@@ -226,15 +233,15 @@
 | --- | --- | --- | --- |
 | FR-UI-01 | P0 | 界面布局：自定义无边框标题栏（品牌、副标题、最小化/最大化/关闭窗口按钮）、左侧导航栏（New session、快捷提示、原始体、示例场景，以及底部 Provider 与 Settings 入口、内核/渲染芯片和运行状态）、Agent 对话区（头部显示会话标题与轮次）、右侧视口区（文档标签栏、工具栏、舞台、底部 Dock）、底部状态栏；整体视觉参照 DeepSeek Harness（中性蓝黑表面、`#5686fe` 强调色、圆角与 superellipse、胶囊控件、5px 滚动条）。 | 整体布局完整可用，拖拽区不与交互控件冲突。 |
 | FR-UI-02 | P0 | 左侧导航提供 New session、折叠/展开侧栏按钮、9 个快捷提示、6 个内核原始体入口、3 个 rustcoin3d 场景入口，以及工具数/规划器/沙箱/渲染器运行状态；侧栏可收缩隐藏并再次展开，折叠状态写入 `localStorage`（`3dexplorer.rail.collapsed.v1`）在刷新/重启后保持。 | 点击入口触发对应提示；点击 Hide sidebar 后侧栏隐藏且视口区扩展占满空出宽度，Agent 头部显示 Show sidebar 按钮可恢复侧栏，折叠/展开状态跨刷新保持。 |
-| FR-UI-03 | P0 | Agent 面板渲染时间线：用户气泡、执行计划步骤、推理折叠卡、工具卡（参数 JSON、输出文本、耗时、状态徽章、风险、审批按钮）、助手文本；时间线条目在溢出滚动时不得被压缩折叠；存在待审批工具调用时，在输入框上方固定显示 Approval required 审批栏（工具名、参数、Approve/Reject）并将回合状态芯片切换为 Awaiting approval。 | 各条目状态与数据正确；导入 STEP 等高风险工具暂停时，工具卡审批区与输入框上方审批栏均可见可点击，批准/拒绝即时生效。 |
+| FR-UI-03 | P0 | Agent 面板以「回合 + 左侧轨道」的扁平日志流渲染会话：每回合以检查点分隔线（含 `CP-nn` 与回退入口）与用户提示开头，其后的执行计划、推理、工具调用与助手回复挂在同一条轨道上，条目不使用卡片边框或嵌套容器；已完成的计划与推理默认折叠为单行摘要；工具调用默认折叠为一行摘要（工具名、状态、验证结果 `verified n/m` 或 `verify failed n/m`、耗时）并附一行结果摘要，展开后以无框分节显示失败检查、指标、恢复提示、相关文档、参数与输出代码块（代码块是流内唯一带表面的元素）；待审批工具调用保持展开并显示行内审批行（Approval required、风险、Approve/Reject），同时在输入框上方固定显示审批栏（工具名、参数、Approve/Reject）并将回合状态芯片切换为 Awaiting approval；条目在溢出滚动时不得被压缩折叠。 | 各条目状态与数据正确；导入 STEP 等高风险工具暂停时，工具行内审批行与输入框上方审批栏均可见可点击，批准/拒绝即时生效。 |
 | FR-UI-04 | P0 | 视口工具栏：Undo / Redo（随历史可用性禁用）、显示模式下拉、Reset view。 | 按钮行为与状态同步。 |
-| FR-UI-05 | P0 | 底部 Dock 五个标签页：Inspector（场景/模型树含特征列表、B-Rep 属性）、Parameters（特征树与特征编辑表单、原始体选择与参数表单）、Workspace（Imports / Exports / Projects 管理、导入文件选择、保存当前工程、加载工程、应用内确认删除、打开目录、增量刷新）、Evaluation（离线基准运行、汇总指标、场景结果列表与报告保存）、Runtime and tools（运行时属性、GPU 状态、20 个工具注册表）。 | 各标签页信息准确、操作生效。 |
+| FR-UI-05 | P0 | 底部 Dock 五个标签页：Inspector（场景/模型树含特征列表、B-Rep 属性）、Parameters（文档参数列表与表达式编辑、特征绑定列表与解绑、特征树与特征编辑表单及特征参数绑定/解绑、原始体选择与参数表单）、Workspace（Imports / Exports / Projects 管理、导入文件选择、保存当前工程、加载工程、应用内确认删除、打开目录、增量刷新）、Evaluation（离线基准运行、汇总指标、场景结果列表与报告保存）、Runtime and tools（运行时属性、GPU 状态、内置工具注册表：40 个内置工具加插件工具）。 | 各标签页信息准确、操作生效。 |
 | FR-UI-06 | P0 | 通过 `harness-event` 事件订阅 Agent 快照；每 300 ms 轮询视口状态（含 `workspace` 标签页信息与活动标签历史）；错误信息集中显示在 Agent 区域或内联提示。 | 状态更新及时，错误可见。 |
-| FR-UI-07 | P0 | Parameters 面板左侧提供可视化特征树：显示特征编号、标签、类型与 editable / locked 状态；点击特征选中编辑，点击内核原始体芯片清除选择并替换为新原始体文档。右侧选中特征后按类型渲染编辑表单：primitive 显示对应原始体尺寸字段；boolean 提供 operation 与 operand 类型下拉、操作数尺寸及平移/旋转向量；transform 提供平移/旋转向量；fillet 提供圆角半径与逗号/空格分隔的 0-based 边索引输入；import 显示只读提示且不提供应用按钮。表单提供 Apply edit 与 Reset；应用成功显示 VERIFICATION PASS 徽章、五项检查、重放后形状标签、体积、面积与特征数；应用失败显示 EDIT FAILED 或 VERIFICATION FAIL 徽章与具体错误且不改变文档。 | 编辑 primitive/boolean/fillet 特征联动重放下游并显示验证通过；非法输入显示失败且状态不变；Undo/Redo 可撤回/恢复 UI 编辑。 |
+| FR-UI-07 | P0 | Parameters 面板左侧提供可视化特征树：显示特征编号、标签、类型与 editable / locked 状态；点击特征选中编辑，点击内核原始体芯片清除选择并替换为新原始体文档。右侧选中特征后按类型渲染编辑表单：primitive 显示对应原始体尺寸字段；boolean 提供 operation 与 operand 类型下拉、操作数尺寸及平移/旋转向量；transform 提供平移/旋转向量；fillet 提供圆角半径与逗号/空格分隔的 0-based 边索引输入；extrude / revolve / path_sweep 提供草图平面、组合方式、轮廓/内孔/路径点与约束 JSON；loft 提供平面、组合方式、`ruled` 与截面 JSON；import 显示只读提示且不提供应用按钮。表单提供 Apply edit 与 Reset；应用成功显示 VERIFICATION PASS 徽章、五项检查、重放后形状标签、体积、面积与特征数；应用失败显示 EDIT FAILED 或 VERIFICATION FAIL 徽章与具体错误且不改变文档。 | 编辑 primitive/boolean/fillet/草图约束/放样/路径扫掠特征联动重放下游并显示验证通过；非法输入显示失败且状态不变；Undo/Redo 可撤回/恢复 UI 编辑。 |
 | FR-UI-08 | P0 | 视口区顶部提供文档标签栏：展示每个标签标题、是否有模型与特征数指示，活动标签高亮；支持新建标签（+）、点击切换标签与关闭非唯一标签（x）；标签操作在 Agent 运行中禁用；切换标签后同步活动文档、视口模型与 Undo/Redo 可用性，新建空标签清除视口 CAD 显示并恢复示例场景。 | 新建/切换/关闭标签行为正确，至少保留一个标签，标签间特征历史互不串扰。 |
 | FR-UI-09 | P0 | 提供设置弹窗（由左侧导航栏底部 Settings 入口打开）：支持界面语言切换（English / 简体中文，覆盖标题栏、导航栏、Agent 面板、视口工具栏、文档标签栏、Dock 五个标签页、状态栏与设置弹窗等全部静态 UI 文案，并提供数据标签如原始体/字段/场景/显示模式及后端计划步骤与工具描述的多语言映射）、主题（Dark / Midnight / Light）、强调色（主题默认与 7 个预设色、自定义取色与十六进制输入）、字号（11–16 px 滑块与 S/M/L/XL 预设）与字体族（System UI / Segoe UI / Inter / Monospace）；修改即时全局预览（含语言切换即时重绘并同步 `document.documentElement.lang`），实时预览卡显示气泡、徽章、按钮与芯片；Cancel 或 Escape 恢复打开前设置，Reset to defaults 恢复默认，Save settings 将语言与外观写入 `localStorage`（`3dexplorer.appearance.v1`）并在启动时于首帧渲染前恢复；所有 CSS 字号随 `--font-scale` 缩放，强调色及配色由 CSS 变量与主题令牌统一驱动；任一模态弹窗（设置、提供方设置）打开时隐藏原生 wgpu 子视口，关闭后恢复显示，避免子窗口遮挡弹窗。 | 在设置中切换 English / 简体中文后全界面即时切换语言且取消可还原；切换后刷新/重启保持所选语言；三种主题、自定义强调色、字号与字体族即时生效；取消可完整还原；保存后刷新/重启保持；弹窗布局无溢出且不被视口遮挡。 |
 | FR-UI-10 | P0 | Agent 工作模式与计划确认 UI：Agent 面板提供 Ask / Plan / Build / Inspect 模式选择器（默认 Build），Plan 模式执行写工具前显示待确认计划与 Confirm / Reject 操作；确认后继续执行，拒绝后保留只读状态。 | 模式切换即时生效并写入快照；Plan 模式确认前不修改文档；Ask / Inspect 模式写工具被拒绝并返回模式提示。 |
-| FR-UI-11 | P0 | 检查点与回退 UI：时间线与提交器展示当前检查点 `CP-nn` 芯片，提供检查点回退操作；统一工具结果信封驱动工具卡展示验证印章、指标、历史与纠错提示。 | 点击回退后时间线、对话与活动文档恢复到所选检查点并同步视口；工具卡展示信封指标与验证状态。 |
+| FR-UI-11 | P0 | 检查点与回退 UI：每回合头部展示检查点 `CP-nn` 分隔线与回退操作，提交器提示当前活动检查点；统一工具结果信封驱动工具行摘要展示验证结果与指标，展开后显示失败检查、恢复提示与相关文档。 | 点击回退后时间线、对话与活动文档恢复到所选检查点并同步视口；工具行摘要与展开内容展示信封指标与验证状态。 |
 
 ### 5.12 本地确定性回退（FR-LOC）
 
@@ -250,10 +257,10 @@
 | FR-EVL-01 | P0 | `harness-eval` 提供与桌面 `ViewportTools` 对齐的无头 `HeadlessExecutor`（实现 `ToolExecutor`）：独立临时沙箱、活动文档与 64 步撤销/重做栈、几何验证门禁、导入导出、工程保存加载、显示模式/相机/示例场景与审批策略（全部批准/全部拒绝）。 | 场景在不启动 Tauri/GPU 的情况下完整执行工具链。 |
 | FR-EVL-02 | P0 | 支持确定性故障注入：`FaultSpec` 按目标操作（Build / Boolean / Transform / Fillet / EditFeature / SaveProject / LoadProject）及剩余次数，在下次匹配操作返回 `injected fault: ...`，并统计注入次数。 | 注入故障仅在目标操作触发且只触发指定次数。 |
 | FR-EVL-03 | P0 | 支持确定性自纠正提供方 `RecoveryProvider`：首次调用发出预设工具调用，若工具结果为 `error:` 则携带修正参数重试一次，否则结束；覆盖参数校验失败、内核瞬时故障（含圆角故障）、布尔空结果回滚与失败圆角编辑回滚。 | 恢复场景工具失败数 ≥ 1、最终几何通过验证且零额外迭代。 |
-| FR-EVL-04 | P0 | 内置 58 个基准场景：原 18 个基础场景（原始体、布尔、圆角、编辑重放与回滚、工程迁移、导入导出、变换、撤销重做、故障恢复）+ 32 个 R3/R4 场景（倒角/抽壳/楔形/阵列/镜像/扫掠及其编辑重放与参数恢复、按 FeatureId/名称编辑、测量/拓扑/剖切查询及恢复、标准视图与视口截图及恢复、插件工具二次调用与参数恢复）+ 5 个会话存储场景（`session_archive.rs`：归档/列表/恢复/删除往返、检查点清理失败回滚、旧版归档兼容/非法 id 拒绝/清空归档、FTS 搜索/检查点元数据索引/在线备份与删除索引清理、备份列表校验与恢复/安全回滚/删除生命周期）+ 3 个外部 MCP stdio 场景（`mcp_scenarios.rs`：握手/工具发现与调用/确认审批/关闭清理、拒绝后不执行、非法参数错误恢复）。每个场景校验最终验证状态、体积容差、特征数、工具调用上限、工具失败数/拒绝数、错误文本、信封指标或沙箱文件状态。 | 全部场景离线确定性通过（58/58）；`verification_rate ≥ 0.9` 且 `recovery_rate = 1.000`（渲染无关的查询/插件恢复场景按设计不计入几何验证分母）。 |
+| FR-EVL-04 | P0 | 内置 100 个基准场景：原 18 个基础场景（原始体、布尔、圆角、编辑重放与回滚、工程迁移、导入导出、变换、撤销重做、故障恢复）+ 35 个 R3/R4 场景（倒角/抽壳/楔形/阵列/镜像/扫掠及其编辑重放与参数恢复、按 FeatureId/名称编辑、测量/拓扑/剖切查询及恢复、标准视图与视口截图及恢复、外部 STEP 导入后标准视图切换/截图与缺失路径恢复、显示模式切换、插件工具二次调用与参数恢复）+ 5 个会话存储场景（`session_archive.rs`：归档/列表/恢复/删除往返、检查点清理失败回滚、旧版归档兼容/非法 id 拒绝/清空归档、FTS 搜索/检查点元数据索引/在线备份与删除索引清理、备份列表校验与恢复/安全回滚/删除生命周期）+ 3 个外部 MCP stdio 场景（`mcp_scenarios.rs`：握手/工具发现与调用/确认审批/关闭清理、拒绝后不执行、非法参数错误恢复）+ 8 个参数化表达式场景（`parameter_scenarios.rs`：表达式驱动特征绑定与动态重放、参数循环/绑定编辑/引用删除守卫、绑定错误恢复、v5 工程保存加载后参数重算、transform 向量分量绑定与向量编辑守卫、pattern `count` 整数绑定与小数拒绝、revolve `axis` 选择器绑定与非法/平面外轴回滚、sweep `steps` 整数绑定 `floor()` 错误恢复）+ 17 个草图场景（`sketch_scenarios.rs`：`extrude` 首特征与编辑重放、`extrude` 融合活动模型、`revolve` 首特征与角度编辑重放、退化轮廓与平面外旋转轴错误恢复、含 `revolve` 的 v5 工程保存重载、`extrude` 高度与 `revolve` `angle_deg` 参数绑定重放、带内孔拉伸/旋转、内孔编辑替换与清空、拉伸切除与求交、外轮廓外内孔错误恢复）+ 14 个高级草图场景（`advanced_sketch_scenarios.rs`：约束求解与编辑重放、相切约束、约束参数绑定/编辑守卫/解绑、非相邻相切恢复、放样/编辑/带孔放样/非法截面顺序恢复、路径扫掠/折线路径编辑/约束参数绑定、约束与放样工程往返）。每个场景校验最终验证状态、体积容差、特征数、工具调用上限、工具失败数/拒绝数、错误文本、信封指标或沙箱文件状态。 | 全部场景离线确定性通过（100/100）；`verification_rate ≥ 0.8` 且 `recovery_rate = 1.000`（渲染无关的查询/插件/参数守卫恢复场景按设计不计入几何验证分母）。 |
 | FR-EVL-05 | P0 | 生成 JSON 报告（`format = "3dexplorer-eval-report"`，`version = 1`），包含逐场景结果（passed、verification_passed、recovery、recovered、tool_calls、tool_failures、feature_count、final_shape、final_volume、error）与汇总指标（passed/failed、verification_pass_rate、recovery_rate、avg_tool_calls、total_tool_calls、total_tool_failures），不含时间戳等非确定字段。 | 重复运行报告逐字节可复现。 |
 | FR-EVL-06 | P0 | 提供 CLI（`harness-eval --report PATH --baseline PATH --drift-report PATH --update-baseline PATH`）与基线对比：按汇总指标及逐场景状态/调用数/体积比较当前报告与基线，存在差异或场景失败时返回非零退出码；`--drift-report` 仅在指定 `--baseline` 时有效，输出 `format = "3dexplorer-eval-drift-report"`、`version = 1` 的结构化漂移报告（含 `matches`、`differences`、`metrics`、`scenarios`）；仓库保存 `benchmarks/baseline.json`。 | `--baseline benchmarks/baseline.json` 返回 0 且输出 `baseline: match`；漂移报告可写出且无差异时漂移列表为空。 |
-| FR-EVL-07 | P1 | 桌面集成：Tauri 命令 `run_evaluation`（阻塞线程池执行评测，返回 `BenchmarkReport`）与 `save_eval_report`（将报告写入沙箱 `exports`，文件名规则同导出文件名并自动补 `.json`）；Evaluation 面板显示汇总卡片、逐场景状态/指标/错误，并支持保存报告。 | 面板运行评测显示 58/58 PASS，保存后提示 `Saved to exports/<name>.json`。 |
+| FR-EVL-07 | P1 | 桌面集成：Tauri 命令 `run_evaluation`（阻塞线程池执行评测，返回 `BenchmarkReport`）与 `save_eval_report`（将报告写入沙箱 `exports`，文件名规则同导出文件名并自动补 `.json`）；Evaluation 面板显示汇总卡片、逐场景状态/指标/错误，并支持保存报告。 | 面板运行评测显示 100/100 PASS，保存后提示 `Saved to exports/<name>.json`。 |
 
 ## 6. 非功能需求
 
@@ -283,7 +290,7 @@
 ### 6.4 可维护性（NFR-MAINT）
 
 - **NFR-MAINT-01 模块边界**：按职责划分为 `harness-ai`、`harness-agent`、`harness-cad`、`harness-eval`、`harness-viz`、`apps/desktop` 与 `web`。
-- **NFR-MAINT-02 文件规模**：单个 Rust 源文件不超过 800 行；超限时拆分为子模块（当前最大 Rust 文件 572 行，`crates/harness-viz/src/viewport/render.rs`；会话归档存储位于 `crates/harness-agent/src/session_store.rs`，会话归档评测场景位于 `crates/harness-eval/src/session_archive.rs`）。
+- **NFR-MAINT-02 文件规模**：单个 Rust 源文件不超过 800 行；超限时拆分为子模块（当前最大 Rust 文件 745 行，`crates/harness-eval/src/advanced_sketch_scenarios.rs`；参数化评测场景位于 `crates/harness-eval/src/parameter_scenarios.rs`，草图约束求解位于 `crates/harness-cad/src/sketch.rs`）。
 - **NFR-MAINT-03 代码规范**：程序代码中不使用中文注释，不使用超出 ASCII 范围的字符串字面量；注释与标识符使用英文；用户可见中文由模型生成而非硬编码。
 - **NFR-MAINT-04 可测试数据**：仓库提供 `data/occ` 下的真实 STEP 样本（`a3n00.stp`、`acs10.stp`、`ATU01038.step`、`bottom.step`、`motoc.step` 等）用于导入验证；`benchmarks/baseline.json` 保存最新回归基线。
 
@@ -301,7 +308,7 @@
 
 ## 7. 工具需求清单
 
-当前注册 31 个内置 Agent 工具（规范名以 `_` 连接，界面显示为点分命名），另从 `sandbox/plugins/*.json` 动态加载插件工具（不计入内置数量）：
+当前注册 40 个内置 Agent 工具（规范名以 `_` 连接，界面显示为点分命名），另从 `sandbox/plugins/*.json` 动态加载插件工具（不计入内置数量）：
 
 | 序号 | 规范名 | 显示名 | 风险 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -336,6 +343,15 @@
 | 29 | `query_section` | `query.section` | auto | 按轴对齐平面剖切并报告截面边数与总长 |
 | 30 | `viewport_set_standard_view` | `viewport.set_standard_view` | auto | 切换标准视图预设（top/bottom/front/back/left/right/iso） |
 | 31 | `viewport_capture` | `viewport.capture` | auto | 将活动视口渲染为 PNG 存入 `captures/` 并注入多模态上下文 |
+| 32 | `geometry_extrude` | `geometry.extrude` | auto | 将原点平面上的闭合二维轮廓 `profile`（可选内孔 `holes` 与草图约束 `constraints`）沿法向拉伸 `height` 为首特征或按 `operation`（`fuse` / `cut` / `common`）与活动模型组合 |
+| 33 | `geometry_revolve` | `geometry.revolve` | auto | 将闭合二维轮廓（可选内孔 `holes` 与草图约束 `constraints`）绕位于草图平面内的原点轴旋转 `angle_deg` 为首特征或按 `operation`（`fuse` / `cut` / `common`）与活动模型组合 |
+| 34 | `parameter_set` | `parameter.set` | auto | 新增/更新文档参数表达式并原子重放绑定特征与约束 |
+| 35 | `parameter_list` | `parameter.list` | auto | 列出文档参数、求值结果与特征绑定（Ask / Inspect 只读允许） |
+| 36 | `parameter_delete` | `parameter.delete` | auto | 删除未被其他参数或绑定引用的文档参数 |
+| 37 | `feature_bind` | `feature.bind` | auto | 将特征标量、向量分量、整数、旋转轴或 `constraint_<index>_value` 约束尺寸绑定到表达式 |
+| 38 | `feature_unbind` | `feature.unbind` | auto | 解绑特征参数并冻结当前求值为字面量 |
+| 39 | `geometry_loft` | `geometry.loft` | auto | 在多个严格递增偏移的草图截面上放样实体并支持内孔差集、`operation` 与 `ruled` |
+| 40 | `geometry_path_sweep` | `geometry.path_sweep` | auto | 将闭合截面轮廓沿开放平面折线路径扫掠为实体，支持轮廓约束、内孔、`operation` 与 `ruled` |
 | 动态 | `plugin_*` | `plugin.*` | manifest 指定 | 由 `sandbox/plugins/*.json` 声明的 Schema 驱动插件工具 |
 
 ### 5.14 Agent 协作模型 2.0（FR-AGT-12 起）
@@ -358,7 +374,7 @@
 | 桌面外壳与视口嵌入 | 已实现 | Release 构建通过，前端嵌入 `web/dist`。 |
 | OpenAI 兼容流式提供方 | 已实现 | 含 SSE、非流式回退、推理字段、工具调用聚合、文本工具调用回退、实时工作区状态注入；支持 DeepSeek API（`deepseek-flash`，DeepSeek-V4.1-Flash-1214）、思考模式全量 `reasoning_content` 回传、8192 默认 `max_tokens` 与旧配置迁移、截断诊断、连接探测、旧模型名迁移与环境变量 Key 回退。 |
 | 本地确定性回退 | 已实现 | 仅英文提示；中文由 LLM 提供方处理。 |
-| B-Rep 特征建模 | 已实现 | 基础体（含楔形）、布尔、变换、圆角、倒角（`MakeChamfer`）、抽壳（内偏移 + 布尔差 + 按法向开口切割）、阵列、镜像、扫掠；稳定 `FeatureId` 与命名特征。 |
+| B-Rep 特征建模 | 已实现 | 基础体（含楔形）、布尔、变换、圆角、倒角（`MakeChamfer`）、抽壳（内偏移 + 布尔差 + 按法向开口切割）、草图拉伸/旋转（含草图约束求解、多内孔闭环与 `fuse` / `cut` / `common` 组合）、草图放样与沿路径扫掠、阵列、镜像、扫掠；约束尺寸参数绑定；稳定 `FeatureId` 与命名特征。 |
 | 查询与视图域 | 已实现 | `query_measure` / `query_topology` / `query_section` 只读查询；7 个标准视图预设；`viewport_capture` 离屏 PNG 截图并入多模态上下文。 |
 | Agent 协作模型 2.0 | 已实现 | Ask / Plan / Build / Inspect 模式与写工具边界；计划确认、拒绝与待确认计划持久化清理；`CP-nn` 命名检查点与整轮回退；统一工具结果信封；上下文组装器；结构化自纠错提示。 |
 | 几何验证门禁 | 已实现 | 五项检查，所有呈现路径强制校验。 |
@@ -366,15 +382,15 @@
 | 特征参数编辑 | 已实现 | Agent 提示 / 工具调用，以及 Parameters 面板特征树表单（`edit_document_feature`，含验证结果展示、失败不改状态、可撤销）。 |
 | 撤销 / 重做 | 已实现 | 深度 64；失败回滚。 |
 | 导入 / 导出 | 已实现 | STEP/BREP 导入；STEP/STL/OBJ/BREP 导出。 |
-| 工程保存 / 加载 | 已实现 | v2 工程格式，v1 兼容迁移，含 STEP 导入相对路径重放。 |
+| 工程保存 / 加载 | 已实现 | v5 工程格式（含草图特征、参数定义与绑定），兼容 v1 / v2 / v3 / v4 迁移，含 STEP 导入相对路径重放。 |
 | 沙箱与审批 | 已实现 | 路径隔离、平台文件对话框抽象、审批卡片、300 秒超时、工程浏览器增量刷新。 |
 | 视口渲染 | 已实现 | 6 显示模式、3 示例场景、PBR CAD 场景、拾取、复位、空标签清除 CAD。 |
-| 工作台 UI | 已实现 | 文档标签栏、5 个 Dock 标签页（含 Evaluation）、标题栏帮助图标与帮助弹窗（快速上手 / 工具参考 / 设计蓝图）、提供方弹窗、审批卡片。 |
-| 工作台外壳 v2.0（R1） | 已实现 | 精密蓝图视觉令牌（语义色、印章色、等宽指标、蓝图网格）；左侧导航图标态折叠；计划轨（编号节点、连接线、进度）；工具卡验证印章（5 项检查、指标、CP 标记）；回合检查点标记；状态栏单位 / 体积 / 面积 / 最近验证摘要；标题栏“?”帮助弹窗。 |
-| 工程格式 v3 | 已实现 | `version = 3` 保存稳定特征 ID/名称与新特征类型，向后兼容 v1 / v2 并在保存时升级。 |
+| 工作台 UI | 已实现 | 文档标签栏、5 个 Dock 标签页（含 Evaluation）、标题栏帮助图标与帮助弹窗（快速上手 / 工具参考 / 设计蓝图）、提供方弹窗、工具行内审批行与固定审批栏。 |
+| 工作台外壳 v2.0（R1） | 已实现 | 精密蓝图视觉令牌（语义色、印章色、等宽指标、蓝图网格）；左侧导航图标态折叠；计划轨（编号节点、连接线、进度）；工具行内联验证结果与指标（`verified n/m`）；回合检查点标记；状态栏单位 / 体积 / 面积 / 最近验证摘要；标题栏“?”帮助弹窗。 |
+| 工程格式 v5 | 已实现 | `version = 5` 保存稳定特征 ID/名称、草图 `extrude` / `revolve` / `loft` / `path_sweep` 特征（含可选 `holes` / `constraints` / `sections` / `path` / `ruled` / `operation`）、参数定义与特征绑定，向后兼容 v1 / v2 / v3 / v4 并在保存时升级。 |
 | 会话与检查点持久化（R4） | 已实现 | `sandbox/sessions/sessions.db`（SQLite，schema v2）保存会话快照/元数据、消息、时间线、多标签工作区、检查点文档、检查点元数据索引（`checkpoint_index`）、全文搜索索引（`sessions_fts`）与归档会话行；首次启动自动迁移旧版 JSON 会话文件并清理旧文件，v1 数据库自动升级重建索引；支持应用内搜索、历史/归档/恢复/删除/清空、在线备份、删除当前会话与重启恢复。 |
 | 插件与工具 SDK（R4） | 已实现 | `harness-plugin` Schema 驱动 manifest 注册（`sandbox/plugins`）、`auto` / `confirm` 审批策略、`echo` / `sum` 处理器、MCP `tools/list` manifest 转换桥与外部 MCP stdio 客户端（initialize / tools/list / tools/call、confirm 审批、超时与子进程清理）。 |
-| 自动化评测基准 | 已实现 | `harness-eval` 58 个场景（58/58 通过，`verification_rate = 0.879`，`recovery_rate = 1.000`），故障注入、恢复率、会话归档/检查点恢复回滚/搜索索引与备份/备份恢复生命周期场景、确定性 JSON 报告、基线对比、结构化漂移报告与桌面 Evaluation 面板。 |
+| 自动化评测基准 | 已实现 | `harness-eval` 100 个场景（100/100 通过，`verification_rate = 0.930`，`recovery_rate = 1.000`），故障注入、恢复率、草图约束求解/绑定、放样与路径扫掠、草图拉伸/旋转与参数绑定、参数表达式与标量/向量/整数/旋转轴绑定守卫与恢复、外部 STEP 导入与标准视图/显示模式切换及恢复、会话归档/检查点恢复回滚/搜索索引与备份/备份恢复生命周期场景、确定性 JSON 报告、基线对比、结构化漂移报告与桌面 Evaluation 面板。 |
 | 多文档 / 跨平台抽象 | 已实现 | 多标签独立文档与撤销栈；平台视口句柄/文件对话框接口分层，Windows 行为保持不变。 |
 | 3D 编辑手柄 | 未实现 | 列为后续演进方向。 |
 
@@ -390,27 +406,37 @@
 6. **A6 导入模型持久化**：导入 `imports/a3n00.stp`（约 34,554 三角形），保存为工程，替换视口模型后重新加载工程，可从相对路径重建导入几何。
 7. **A7 布尔运算类型编辑**：加载含 `cut` 布尔特征的工程后执行 `Edit feature 2 operation common`，结果切换为 `Boolean Common`，体积约 8.042，验证 PASS。
 8. **A8 工作区 UI 与撤销重做**：Workspace 面板保存并加载工程；视口工具栏 Undo / Redo 与历史可用性同步；`Edit feature 1 width 2` 后形状变为 `Box 2.00 x 3.00 x 2.00`、体积 12.000。
-9. **A9 自动化评测基准**：`harness-eval` 运行 58 个场景全部 PASS（passed=58/58、verification_rate=0.879、recovery_rate=1.000、avg_tool_calls=2.379、total_tool_calls=138、total_tool_failures=21）；第二次运行对比 `benchmarks/baseline.json` 输出 `baseline: match`，`--drift-report` 输出无差异漂移报告（`matches: true`、零指标/场景漂移）；桌面 Evaluation 面板运行显示 58/58 PASS 并可保存至 `exports/eval-report.json`。
+9. **A9 自动化评测基准**：`harness-eval` 运行 100 个场景全部 PASS（passed=100/100、verification_rate=0.930、recovery_rate=1.000、avg_tool_calls=2.710、total_tool_calls=271、total_tool_failures=38）；第二次运行对比 `benchmarks/baseline.json` 输出 `baseline: match`，`--drift-report` 输出无差异漂移报告（`matches: true`、零指标/场景漂移）；桌面 Evaluation 面板运行显示 100/100 PASS 并可保存至 `exports/eval-report.json`。
 10. **A10 Parameters 面板特征树直接编辑**：构建 4×3×2 长方体并切割 r0.8/h4 圆柱后，在 Parameters 面板特征树选中特征 1，将 Height Z 改为 5 并 Apply edit：显示 `VERIFICATION PASS`、五项检查（topology/boundary/mesh/volume/surface_area）全部 PASS、形状 `Box 4.00 x 3.00 x 5.00 - Cylinder r=0.80 h=4.00 at [2.00, 1.50, 0.00]`、体积 51.958、面积 114.057、特征数 2；随后编辑 Height Z 为 0 被拒绝，显示 `EDIT FAILED` 与 `parameter height must be positive, got 0`，文档保持 51.958；选中特征 2 将 operation 改为 `common` 并 Apply edit，显示 `VERIFICATION PASS` 与 `Box 4.00 x 3.00 x 5.00 & Cylinder ...`、体积 8.042；工具栏 Undo 恢复为 `cut` 且体积 51.958，Redo 再次切回 `common` 且体积 8.042。
 11. **A11 圆角特征与编辑**：构建 4×3×2 长方体后提交 `Fillet edge 0 radius 0.2`，生成 `Fillet` 特征，体积约 23.983，验证 PASS；执行 `Edit feature 2 radius 0.3` 重放后体积约 23.961；提交 `Edit feature 2 radius 0` 被拒绝并保持原特征与几何不变；v1 工程文件可加载并在重新保存后写为 `version = 2`。
 12. **A12 多文档标签页**：新建标签后视口 CAD 清空并恢复 `pbr_showcase` 示例场景；标签 A 构建 4×3×2 长方体（1 特征、无可撤销），标签 B 构建 r1/h3 圆柱后编辑高度为 5，Undo 恢复 `Cylinder r=1.00 h=3.00`、Redo 恢复 `Cylinder r=1.00 h=5.00`；切换标签后恢复对应模型与各标签独立的撤销/重做可用性；关闭非活动标签不改变活动文档且仅保留一个标签；尝试关闭最后一个标签返回 `cannot close the last document tab`。
 13. **A13 DeepSeek API 接入**：Provider 弹窗仅提供 DeepSeek 4.1 Flash 1214 预设（`https://api.deepseek.com` / `deepseek-flash`，由 DeepSeek-V4.1-Flash-1214 提供）并点击 Test connection，对 `https://api.deepseek.com/chat/completions` 发起探测，无 Key 时展示 `HTTP 401: Authentication Fails ...`，有效 Key 时返回模型与耗时；兼容 DeepSeek 思考模式的流式回合可完成 `reasoning_content` 推理流、分片工具调用聚合与 `reasoning_content` 回传校验，构建 Box 2×3×4（体积 24.000）并输出最终答复；连续第二轮对话保留上一轮 assistant 答复；仅设置 `DEEPSEEK_API_KEY` 时自动以 `openai` 模式、`https://api.deepseek.com`、`deepseek-flash` 启动并脱敏显示 Key；已保存 `provider.json` 中的旧 DeepSeek 模型名加载时迁移为 `deepseek-flash`。
-14. **A14 审批入口可见性**：在本地模式提交 `Import imports/a3n00.stp` 后，`file.import` 工具卡完整展开（高度约 300px，不再被 `chat-scroll` 弹性压缩到 1px），工具卡内 Approval required 卡片与输入框上方固定审批栏（工具名、参数、Approve / Reject）同时可见；顶部回合芯片显示 `Awaiting approval`；点击审批栏 Approve 后导入完成并加载 STEP 模型（34,554 三角形）；再次导入并点击 Reject 后工具状态变为 `denied` 且提示 `tool call denied: rejected by user`。
+14. **A14 审批入口可见性**：在本地模式提交 `Import imports/a3n00.stp` 后，`file.import` 工具行保持展开并显示行内 Approval required 审批行，与输入框上方固定审批栏（工具名、参数、Approve / Reject）同时可见；顶部回合芯片显示 `Awaiting approval`；点击审批栏 Approve 后导入完成并加载 STEP 模型（34,554 三角形）；再次导入并点击 Reject 后工具状态变为 `denied` 且提示 `tool call denied: rejected by user`。
 15. **A15 左侧栏图标态折叠与展开**：默认 1440x880 窗口下三栏宽度为 248 / 404 / 788；点击侧栏顶部 Hide sidebar 按钮后 `.harness-body.rail-collapsed` 生效，左侧保留 54px 紧凑图标轨道（新建会话、展开侧栏、6 个原始体、3 个场景、模型提供方、设置），网格变为 54 / 404 / 982，`localStorage` 记录 `1`；刷新后保持图标态折叠；点击图标轨道顶部 Show sidebar 按钮（PanelLeft 图标）后网格恢复 248 / 404 / 788，完整侧栏恢复，`localStorage` 记录 `0`。
 16. **A16 外部 AI 理解与操作**：已保存的 DeepSeek `provider.json`（`max_tokens = 1024`）启动后自动迁移为 `max_tokens = 8192`；提交 `Create a box 4 x 3 x 2` 后 DeepSeek 调用 `geometry.build_box` 生成体积 24.000 模型并回复指标；第二轮中文提示 `把盒子的高度改为 5` 成功调用 `feature.edit`（`{"index":1,"height":5}`）将体积更新为 60.000；第三轮询问 `现在视口里的模型是什么尺寸？` 时模型通过 `document.history` 与注入状态正确回答 4.00 × 3.00 × 5.00 并指出当前标签页标题为旧名称；使用仅以文本返回 `<tool_call>{"name":"geometry_build_box","arguments":{"width":2,"depth":2,"height":2}}</tool_call>` 的 OpenAI 兼容 mock 模型时，系统解析文本调用、剥离标签并执行 `geometry.build_box` 生成体积 8.000 模型，第二轮模型收到工具结果并正常结束。
-17. **A17 R1 工作台外壳**：`web/src/styles/base.css` 提供三主题精密蓝图令牌（`--blueprint-grid`、`--seal-pass-*`、`--seal-fail-*`、`--seal-warn-*`），空视口 `stage-surface` 与设计图解 `.design-figure-frame` 使用蓝图网格；折叠侧栏渲染 `.nav-rail-compact` 图标轨道；Agent 回合时间线包含 `kind = "checkpoint"` 的 CP-01 标记，计划卡使用 `.plan-rail` 编号节点与 `done/total` 进度，工具卡内联验证印章（PASS 显示 5/5，FAIL 显示失败数）与检查项、体积 / 面积 / 包围盒 / 拓扑 / 网格指标；状态栏显示 `单位 mm`、`V`、`A` 与最近验证摘要；提交器下方显示当前回合检查点。
+17. **A17 R1 工作台外壳**：`web/src/styles/base.css` 提供三主题精密蓝图令牌（`--blueprint-grid`、`--seal-pass-*`、`--seal-fail-*`、`--seal-warn-*`），空视口 `stage-surface` 与设计图解 `.design-figure-frame` 使用蓝图网格；折叠侧栏渲染 `.nav-rail-compact` 图标轨道；Agent 回合时间线包含 `kind = "checkpoint"` 的 CP-01 标记，计划条目使用步骤标记与 `done/total` 进度，工具行内联验证结果（PASS 显示 5/5，FAIL 显示失败数）与体积 / 面积 / 包围盒 / 拓扑 / 网格指标；状态栏显示 `单位 mm`、`V`、`A` 与最近验证摘要；提交器下方显示当前回合检查点。
 18. **A18 R2 Agent 协作模型 2.0**：模式选择器提供 Ask / Plan / Build / Inspect 并默认 Build；Ask/Inspect 下调用写工具返回模式禁止提示且文档不变；Plan 下写工具生成 `PendingPlan`，用户确认后执行并验证，拒绝后丢弃；每回合生成 `CP-nn` 检查点，调用回退后时间线、对话与活动文档恢复到该检查点；工具结果统一为含 `ok/metrics/verification/history/hints/docs/checkpoint` 的 JSON 信封；上下文包含模式规则、活动检查点、计划摘要、最近截图路径与选中实体；失败信封带结构化 hints，自纠错预算限制为最多 2 次修正。
 19. **A19 R3 参数化特征深度与查询**：`feature_chamfer`（4×3×2 盒体边 0 倒角 0.2，体积约 23.983）、`feature_shell`（t=0.2 开口面 0，体积 8.192）、`feature_wedge`、`feature_pattern`、`feature_mirror`、`feature_sweep` 均通过五项验证并可编辑重放；每个新特征的非法参数恢复场景成功；按 `FeatureId` / 名称编辑特征成功；`query_measure`、`query_topology`、`query_section` 返回正确测量/索引/截面；标准视图 7 预设与 `viewport_capture` 输出 `captures/capture-nnn.png` 成功；工程 v3 保存稳定 ID/名称并兼容 v1/v2 迁移。
-20. **A20 R4 生态与信任**：重启后会话快照、消息与检查点恢复，回退到 `CP-nn` 可恢复对应文档并同步视口；`viewport_capture` 的 data URL 作为多模态图片注入下一轮模型上下文；`sandbox/plugins` 下 manifest 注册的 `plugin_echo` / `plugin_sum` 可被 Agent 调用且参数错误可恢复；`sandbox/plugins` 下 MCP server 配置启动外部 stdio 子进程并桥接 `mcp_demo_echo` / `mcp_demo_sum`（默认 `confirm` 审批，拒绝时不在服务器执行，错误 `isError` 触发重试恢复，关闭后调用返回连接已关闭）；`harness-eval` 58/58 全部通过、`baseline: match`、漂移报告零差异。
-21. **A21 最终构建验证**：`cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 全部通过；`cargo run --release -p harness-eval -- --report target/eval-report.json --baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 输出 `passed=58/58`、`baseline: match` 且漂移报告无差异。
-22. **A22 会话历史、归档、恢复与 SQLite 迁移**：Agent 头部“历史”按钮打开会话历史弹窗并显示当前会话摘要与数据库路径 `sandbox/sessions/sessions.db`；首次启动自动把旧版 `session.json`、`workspace.json`、`checkpoints/CP-*.json` 与 `archive/` 迁移进 SQLite 并清理已迁移旧文件（实测活动会话 1 条、消息 43 条、时间线 48 条、活动工作区 7919 字节、活动检查点 22 个 `CP-01`..`CP-22`，`meta.schema_version = 1` 且 `active_session_id = session-1`）；点击“归档当前会话”在 SQLite `sessions` 表生成归档行（`archived_at` 非空、工作区副本与 `scope` 为归档 id 的检查点副本）并刷新列表为 1 条；`harness-eval` 会话存储场景验证归档、恢复、检查点事务回滚、SQLite 迁移、FTS 搜索/短查询回退、检查点元数据索引计数、在线备份与备份恢复生命周期（58/58 通过、基线零漂移）；旧版 v1 数据库（`schema_version = 1`）升级 v2 实测：`checkpoint_index` 与 `sessions_fts` 自动填充，活动会话标题“创建一把精细的榔头”、43 条消息、22 个活动检查点作用域完整保留且 `schema_version = 2`；历史弹窗搜索“榔头”命中活动会话并显示“当前”徽章与命中片段，无匹配查询显示“没有匹配的会话。”；点击“备份数据库”在 `exports` 生成 `session-backup-20261222-044006.db`（`PRAGMA integrity_check = ok`、schema v2、1 个会话/22 个检查点、593920 字节）并提示“会话数据库已备份到 exports/session-backup-20261222-044006.db（1 个会话，22 个检查点，593920 字节）”；备份列表实测：写入损坏文件 `session-backup-badtest.db` 后列表显示“无效”徽章与完整性错误且“恢复备份”按钮禁用；点击“备份数据库”生成 `session-backup-20261222-050157.db`（593920 字节）并刷新列表提示；点击该行“恢复备份”显示确认栏“确定从……恢复会话数据库？当前数据库将被替换，恢复前会先在 exports 生成一份安全备份。”，点击“确认恢复”后生成安全备份 `session-pre-restore-20261222-050157.db` 并提示“已从 session-backup-20261222-050157.db 恢复会话数据库（安全备份：session-pre-restore-20261222-050157.db；1 个会话 / 0 个归档 / 22 个检查点）。”，会话标题与标签 `Restored CP-21` 保持一致；通过界面确认删除新建备份、安全备份与损坏测试文件后列表仅保留原备份，重启应用后恢复会话与 `dogs: BOPAlgo_BOP BoolOp::Cut` 模型（体积 377354.032），`PRAGMA integrity_check = ok`；重启应用后从 `sessions.db` 恢复活动会话标题“创建一把精细的榔头”、1 轮、48 条时间线、体积 377354.032 与验证通过 5/5；旧版单文件 `<id>.json` 与目录归档迁移后可在列表显示、恢复并删除；启动新会话时当前非空会话自动归档；弹窗删除/清空归档与沙箱文件删除使用共享 `InlineConfirmBar` + `useInlineConfirm` 应用内确认栏（CDP 实测：确认栏根节点分别为 `inline-confirm session-confirm` / `inline-confirm sandbox-confirm`；点击“删除”显示确认文案与“取消 / 确认删除”，“取消”或 `Escape` 仅关闭确认栏且归档/沙箱目标保留，点击“确认删除”后归档行及其作用域数据删除并提示“已删除归档会话。”、临时沙箱文件删除；点击“清空归档”显示“取消 / 确认清空”，确认后归档行清空并提示“已清空 1 个归档会话。”；弹窗确认栏打开时 `Escape` 不关闭弹窗，确认栏关闭后 `Escape` 关闭弹窗）；弹窗“删除当前会话”显示确认文案“删除当前会话的对话记录？CAD 文档、工作区与检查点将保留。”，确认后删除活动会话记录并重置为空白快照且保留工作区与检查点；`harness-eval` 会话归档场景覆盖 SQLite 归档往返、检查点恢复事务回滚与旧版 JSON 迁移/非法 id/清空（54/54 通过、基线零漂移）；`web/src` 中不再存在 `window.confirm`。
+20. **A20 R4 生态与信任**：重启后会话快照、消息与检查点恢复，回退到 `CP-nn` 可恢复对应文档并同步视口；`viewport_capture` 的 data URL 作为多模态图片注入下一轮模型上下文；`sandbox/plugins` 下 manifest 注册的 `plugin_echo` / `plugin_sum` 可被 Agent 调用且参数错误可恢复；`sandbox/plugins` 下 MCP server 配置启动外部 stdio 子进程并桥接 `mcp_demo_echo` / `mcp_demo_sum`（默认 `confirm` 审批，拒绝时不在服务器执行，错误 `isError` 触发重试恢复，关闭后调用返回连接已关闭）；`harness-eval` 100/100 全部通过、`baseline: match`、漂移报告零差异。
+21. **A21 最终构建验证**：`cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 全部通过；`cargo run --release -p harness-eval -- --report target/eval-report.json --baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 输出 `passed=100/100`、`baseline: match` 且漂移报告无差异。
+22. **A22 会话历史、归档、恢复与 SQLite 迁移**：Agent 头部“历史”按钮打开会话历史弹窗并显示当前会话摘要与数据库路径 `sandbox/sessions/sessions.db`；首次启动自动把旧版 `session.json`、`workspace.json`、`checkpoints/CP-*.json` 与 `archive/` 迁移进 SQLite 并清理已迁移旧文件（实测活动会话 1 条、消息 43 条、时间线 48 条、活动工作区 7919 字节、活动检查点 22 个 `CP-01`..`CP-22`，`meta.schema_version = 1` 且 `active_session_id = session-1`）；点击“归档当前会话”在 SQLite `sessions` 表生成归档行（`archived_at` 非空、工作区副本与 `scope` 为归档 id 的检查点副本）并刷新列表为 1 条；`harness-eval` 会话存储场景验证归档、恢复、检查点事务回滚、SQLite 迁移、FTS 搜索/短查询回退、检查点元数据索引计数、在线备份与备份恢复生命周期（72/72 通过、基线零漂移）；旧版 v1 数据库（`schema_version = 1`）升级 v2 实测：`checkpoint_index` 与 `sessions_fts` 自动填充，活动会话标题“创建一把精细的榔头”、43 条消息、22 个活动检查点作用域完整保留且 `schema_version = 2`；历史弹窗搜索“榔头”命中活动会话并显示“当前”徽章与命中片段，无匹配查询显示“没有匹配的会话。”；点击“备份数据库”在 `exports` 生成 `session-backup-20261222-044006.db`（`PRAGMA integrity_check = ok`、schema v2、1 个会话/22 个检查点、593920 字节）并提示“会话数据库已备份到 exports/session-backup-20261222-044006.db（1 个会话，22 个检查点，593920 字节）”；备份列表实测：写入损坏文件 `session-backup-badtest.db` 后列表显示“无效”徽章与完整性错误且“恢复备份”按钮禁用；点击“备份数据库”生成 `session-backup-20261222-050157.db`（593920 字节）并刷新列表提示；点击该行“恢复备份”显示确认栏“确定从……恢复会话数据库？当前数据库将被替换，恢复前会先在 exports 生成一份安全备份。”，点击“确认恢复”后生成安全备份 `session-pre-restore-20261222-050157.db` 并提示“已从 session-backup-20261222-050157.db 恢复会话数据库（安全备份：session-pre-restore-20261222-050157.db；1 个会话 / 0 个归档 / 22 个检查点）。”，会话标题与标签 `Restored CP-21` 保持一致；通过界面确认删除新建备份、安全备份与损坏测试文件后列表仅保留原备份，重启应用后恢复会话与 `dogs: BOPAlgo_BOP BoolOp::Cut` 模型（体积 377354.032），`PRAGMA integrity_check = ok`；重启应用后从 `sessions.db` 恢复活动会话标题“创建一把精细的榔头”、1 轮、48 条时间线、体积 377354.032 与验证通过 5/5；旧版单文件 `<id>.json` 与目录归档迁移后可在列表显示、恢复并删除；启动新会话时当前非空会话自动归档；弹窗删除/清空归档与沙箱文件删除使用共享 `InlineConfirmBar` + `useInlineConfirm` 应用内确认栏（CDP 实测：确认栏根节点分别为 `inline-confirm session-confirm` / `inline-confirm sandbox-confirm`；点击“删除”显示确认文案与“取消 / 确认删除”，“取消”或 `Escape` 仅关闭确认栏且归档/沙箱目标保留，点击“确认删除”后归档行及其作用域数据删除并提示“已删除归档会话。”、临时沙箱文件删除；点击“清空归档”显示“取消 / 确认清空”，确认后归档行清空并提示“已清空 1 个归档会话。”；弹窗确认栏打开时 `Escape` 不关闭弹窗，确认栏关闭后 `Escape` 关闭弹窗）；弹窗“删除当前会话”显示确认文案“删除当前会话的对话记录？CAD 文档、工作区与检查点将保留。”，确认后删除活动会话记录并重置为空白快照且保留工作区与检查点；`harness-eval` 会话归档场景覆盖 SQLite 归档往返、检查点恢复事务回滚与旧版 JSON 迁移/非法 id/清空（72/72 通过、基线零漂移）；`web/src` 中不再存在 `window.confirm`。
 
+
+23. **A23 参数化表达式与特征绑定**：`parameter_set` 定义 `p1 = 4 / 2`（value 2.000）与 `width = p1 * 3`（value 6.000），`feature_bind` 将 `F-001.width` 绑定到 `width`（binding_value 6.000，几何 `Box 6.00 x 3.00 x 2.00`，体积约 36.000）；修改 `p1 = 1.5` 后绑定宽度动态重放为 `Box 4.50 x 3.00 x 2.00`（体积约 27.000），`feature_unbind` 将 4.500 冻结为字面量，`parameter_delete` 删除 `width` 后仅保留 `p1`。守卫场景验证循环 `a -> b -> a` 返回 `parameter cycle detected: a -> b -> a`，直接 `feature_edit` 已绑定参数提示先改参数或解绑，绑定未知参数 `missing_param` 与删除被引用参数 `a` 均被拒绝且原参数/绑定保持不变。恢复场景验证绑定错误使用字面量 `6` 重试成功（体积 36.000）。工程场景保存 v5 工程（含 `"version": 5`、`"parameters"`、`"bindings"`、表达式 `scale * 1.5`），加载后修改 `scale = 4` 使 `w` 重算为 6.000 并重放体积 36.000。前端 Parameters Dock 新增文档参数列表、表达式新增/编辑/删除、特征绑定列表与 FeatureEditor 参数绑定/解绑表单；`npm --prefix web run build` 通过；`harness-eval` 100/100 通过、`baseline: match` 且漂移报告零差异。
+
+24. **A24 草图拉伸与旋转**：`geometry_extrude` 在 XY 平面拉伸 4×3 矩形 h=2 生成 `Extrude 4-pt profile h=2.00 on XY`（体积 24.000），`feature_edit` 高度改为 3 后体积 36.000；在 1×1×1 长方体上追加 x=2..4 的拉伸轮廓后融合为 2 特征模型（体积 13.000）；`geometry_revolve` 在 XY 平面绕 X 轴旋转 r=1..3 环形矩形 360° 生成有效圆环柱（体积约 50.265），角度编辑为 180° 后体积约 25.133；退化轮廓与平面外旋转轴错误恢复成功；含 `revolve` 的工程保存为 `"version": 5` 并重载重放；`extrude` 高度与 `revolve` `angle_deg` 参数绑定分别重放为体积 48.000 与约 12.566。FeatureEditor 支持草图平面、轮廓点、拉伸高度、旋转轴与旋转角度编辑；`harness-eval` 新增 10 个草图场景，总计 76/76 通过、`baseline: match` 且零漂移（随后扩展至 17 个草图场景；当前总计 100/100）。
+
+25. **A25 向量、整数与旋转轴参数绑定**：`parameter_vector_binding` 将 transform 的 `translate_x = dx` 与 `rotate_z = dx * 6` 绑定到参数 `dx`（`dx = 5` 时解析为 translate `[5,0,0]`、rotate `[0,0,30]`），直接 `feature_edit` 修改 `translate` 被拒绝并提示 `bound to expression 'dx'`；`dx = 7` 后重放为 translate `[7,0,0]` / rotate `[0,0,42]` 并保持体积 24.000；解绑 `translate_x` 冻结为 7.000，参数再改为 `4` 时仅 `rotate_z` 随动为 24°。`parameter_pattern_count_binding` 绑定 `count = n`（n=3 时体积 3.000），`n = 2.5` 被拒绝并提示 `must evaluate to an integer`，`n = 4` 重放为 `pattern x4`（体积 4.000），解绑后冻结 `count=4`。`parameter_axis_binding` 在 XY 平面旋转体上绑定 `axis = ax`，`ax = 2` 切换为绕 Y 轴，`ax = 4` 返回轴选择器错误、`ax = 3` 返回平面外轴错误并均回滚，`ax = 1` 恢复绕 X 轴（体积约 28.274）后解绑冻结 `axis = X`。`recovery_parameter_integer` 对 sweep `steps` 先尝试 `n / 2`（3.5 被拒绝并提示 `floor()` / `round()`），再以 `floor(n / 2)` 重试成功（steps=3，体积 3.000）。FeatureEditor 按特征类型枚举向量分量、整数与旋转轴绑定项，中英文标签同步；`harness-eval` 新增 4 个参数化场景，总计 76/76 通过、`baseline: match` 且零漂移（随后扩展至 100 个场景）。
+
+26. **A26 多段草图轮廓与布尔语义**：带 2×2 内孔的 4×4 拉伸板（h=2）体积 24.000，`feature_edit` 替换为双 1×1 内孔后体积 28.000，清空内孔后恢复 32.000；在 4×3×2 长方体上以 2×1 拉伸轮廓执行 `cut` 切除（h=3）体积 20.000、执行 `common` 求交体积 4.000；带内孔的 r=1..3 环形矩形绕 X 轴旋转 360° 体积约 37.699；外轮廓外的内孔被拒绝并提示 `must lie strictly inside the outer profile` 且可恢复；`geometry_extrude` / `geometry_revolve` / `feature_edit` 接受 `holes` 与 `operation`，FeatureEditor 提供组合方式下拉与内孔闭环编辑；`harness-eval` 当时扩展至 83/83 通过（随后扩展至 100/100）、`baseline: match` 且零漂移。
+27. **A27 草图约束、放样与路径扫掠**：4 点近似矩形轮廓经垂直/平行/长度/距离约束求解后拉伸体积 24.000，编辑长度约束为 5 后重放体积 30.000；5 点折线接缝轮廓经相切约束求解后体积 32.000；`constraint_4_value` 绑定参数 `w=5` 时体积 30.000，改为 6 后 36.000，直接编辑 `constraints` 被拒绝并提示已绑定，解绑冻结长度 6 后不再随参数变化；非相邻相切约束被拒绝并提示 `share a vertex`，重试合法约束后体积 24.000。2×2→4×4 截面偏移 0→2 放样体积约 18.667，偏移改 4 后约 37.333；带 2×2 内孔放样体积 24.000；非法截面偏移恢复成功。1×1 截面沿 4 长路径扫掠体积 4.000，折线路径通过验证并编辑为 6 长直线路径后体积 6.000；路径扫掠约束绑定参数 `w` 驱动体积 8→12。约束与放样工程保存重载保持几何与 JSON 字段（`op` / `constraints` / `sections` / `path`）；`harness-eval` 扩展至 100/100 通过、`baseline: match` 且零漂移。
+28. **A28 STEP 相切孔边界与导入视图回归**：`ATU01038.step` 中 `z=10` 平面（面 315）的两个 r=8.5 通孔与外侧边相切，`BRepCheck_Analyzer` 修复周期 pcurve 参数域钳制后不再误报 `IntersectingWires`，模型解析为 386 面 / 34,219 三角面并 `verification: PASS`；`harness-eval` 新增 `step_import_views`、`viewport_display_modes` 与 `recovery_step_import` 场景，覆盖外部 STEP 导入、iso/front 标准视图切换、`shaded_with_edges` / `wireframe` / `hidden_line` 显示模式切换、`viewport_capture` 截图落盘与缺失导入路径重试恢复，全部 100/100 通过且基线零漂移。
 
 ## 10. 分阶段开发任务
 
 依据设计文档演进方向拆分为四个阶段（详见 `docs/design.md` 14.1 节）：
 
-四个阶段均已完成，并通过 `cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 与 `harness-eval` 58/58 场景回归验证：
+四个阶段均已完成，并通过 `cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 与 `harness-eval` 100/100 场景回归验证：
 
 1. **P1 参数化特征扩展（已完成）**：新增圆角特征 `Feature::Fillet`（dogs 3D 圆角链路），贯通特征重放、`FeatureEdit`、工程 v1→v2 迁移、Agent 工具 `geometry_fillet`、本地意图解析、FeatureEditor 表单与评测场景。
 2. **P2 评测与基线增强（已完成）**：扩展 `geometry_transform`、撤销/重做、导入工程重放、混合故障注入评测场景（共 18 个），增加结构化基线漂移报告（`--drift-report`）并更新 `benchmarks/baseline.json`。
@@ -424,7 +450,7 @@
 ### 11.1 产品方向
 
 - 从可用的 CAD Agent 原型，演进为干净整洁、辨识度高的专业 **AI CAD Agent Harness** 工作台。
-- 体验诉求：一眼可辨的三区工作台（可折叠导航 / 带计划的 Agent 任务流 / 视口 + 可切换 Dock）；证据在流程中（工具卡内联验证印章、指标与耗时）；CAD 专属视觉语言（精密蓝图）。
+- 体验诉求：一眼可辨的三区工作台（可折叠导航 / 带计划的 Agent 任务流 / 视口 + 可切换 Dock）；证据在流程中（工具行摘要内联验证结果、指标与耗时）；CAD 专属视觉语言（精密蓝图）。
 - 保留已实现能力与既有 18 场景评测基线不发生回归。
 
 ### 11.2 提案需求（FR-NEXT）
@@ -453,11 +479,12 @@
 
 ### 11.4 v2.0 实施记录（R1–R4，均已实现）
 
-- **R1 工作台外壳**：精密蓝图三主题令牌、导航图标轨道折叠、计划轨、工具卡验证印章、检查点标记、状态栏单位与最近验证摘要、标题栏“?”帮助弹窗；设计蓝图同步内嵌为应用帮助的“设计蓝图”主题。
+- **R1 工作台外壳**：精密蓝图三主题令牌、导航图标轨道折叠、计划轨、工具行内联验证结果、检查点标记、状态栏单位与最近验证摘要、标题栏“?”帮助弹窗；设计蓝图同步内嵌为应用帮助的“设计蓝图”主题。
 - **R2 Agent 协作模型 2.0**：`harness-agent::mode` 定义 Ask/Plan/Build/Inspect 与只读/视图/写工具边界；Plan 模式经 `PendingPlan` 与 `confirm_plan` / `reject_plan` 确认后执行；`CP-nn` 命名检查点与 `rewind_to_checkpoint` 恢复时间线/消息/文档；`envelope.rs` 为所有工具生成统一 JSON 信封并从消息提取指标与验证摘要；`context.rs` 注入模式规则、活动检查点、计划状态、最近截图、选中实体与实时工作区状态；失败时返回结构化 hints 和最多 2 次修正预算；桌面端 `set_agent_mode` / `confirm_plan_command` / `reject_plan_command` / `rewind_checkpoint` 与前端模式选择、计划确认、检查点芯片和回退联动。
 - **R3 参数化特征深度与查询**：`Feature` 增加 `Chamfer` / `Shell` / `Wedge` / `Pattern` / `Mirror` / `Sweep`，`CadDocument` 引入稳定 `FeatureId`（`F-nnn`）与命名支持，`feature_edit` 支持索引/ID/名称定位与重命名；抽壳在基础体上构造内偏移体、布尔差并沿开口面法向单次切割形成干净开口（4×3×2 盒体 t=0.2 体积 8.192）；`query_measure` / `query_topology` / `query_section` 与 `viewport_set_standard_view` / `viewport_capture` 接入查询与视图工具域；工程格式升级 v3 并兼容 v1/v2 迁移。
-- **R4 生态与信任**：`harness-agent::session_db` 以 `rusqlite`（bundled）将活动会话快照、消息、时间线、多标签工作区快照、检查点文档、检查点元数据索引与归档会话统一持久化到 `sandbox/sessions/sessions.db`，并在首次打开时自动迁移旧版 `session.json`、`workspace.json`、`checkpoints/CP-*.json` 与 `archive/` JSON 文件；schema v2 增加 `checkpoint_index` 与 FTS5 `sessions_fts` 全文搜索并支持 v1 数据库自动升级重建索引，历史弹窗支持会话搜索、`VACUUM INTO` 在线备份、备份列表校验与恢复/安全回滚/删除；桌面端日志与检查点读写走 SQLite，重启后自动恢复；`viewport_capture` 通过 rustcoin3d 离屏渲染写出 `captures/capture-nnn.png`，并将 base64 data URL 以 `ChatMessage::UserImage` 注入下一轮上下文；`harness-plugin` 提供 Schema 驱动 manifest 注册、`auto` / `confirm` 审批、`echo` / `sum` 处理器、MCP manifest 转换与外部 MCP stdio 客户端传输（`mcp.rs`：newline-delimited JSON-RPC 2.0、initialize 握手、tools/list 分页、tools/call 内容与 `isError` 映射、读取线程超时、字符串 `{exe}` 展开、`shutdown_mcp_servers` 与 Drop 清理；`mcp/server.rs` 提供 `--mcp-echo-server` 内置参考 stdio 服务器），桌面端从 `sandbox/plugins` 加载；`harness-eval` 扩展至 58 个场景（含会话归档、检查点恢复回滚、搜索索引与在线备份、备份恢复生命周期及 3 个 MCP stdio 场景）并更新基线。
-- **验证证据**：`cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 通过；`cargo run --release -p harness-eval -- --report target/eval-report.json --baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 输出 `passed=58/58 verification_rate=0.879 recovery_rate=1.000 avg_tool_calls=2.379 total_tool_calls=138 total_tool_failures=21`、`baseline: match` 且零漂移。
+- **R4 生态与信任**：`harness-agent::session_db` 以 `rusqlite`（bundled）将活动会话快照、消息、时间线、多标签工作区快照、检查点文档、检查点元数据索引与归档会话统一持久化到 `sandbox/sessions/sessions.db`，并在首次打开时自动迁移旧版 `session.json`、`workspace.json`、`checkpoints/CP-*.json` 与 `archive/` JSON 文件；schema v2 增加 `checkpoint_index` 与 FTS5 `sessions_fts` 全文搜索并支持 v1 数据库自动升级重建索引，历史弹窗支持会话搜索、`VACUUM INTO` 在线备份、备份列表校验与恢复/安全回滚/删除；桌面端日志与检查点读写走 SQLite，重启后自动恢复；`viewport_capture` 通过 rustcoin3d 离屏渲染写出 `captures/capture-nnn.png`，并将 base64 data URL 以 `ChatMessage::UserImage` 注入下一轮上下文；`harness-plugin` 提供 Schema 驱动 manifest 注册、`auto` / `confirm` 审批、`echo` / `sum` 处理器、MCP manifest 转换与外部 MCP stdio 客户端传输（`mcp.rs`：newline-delimited JSON-RPC 2.0、initialize 握手、tools/list 分页、tools/call 内容与 `isError` 映射、读取线程超时、字符串 `{exe}` 展开、`shutdown_mcp_servers` 与 Drop 清理；`mcp/server.rs` 提供 `--mcp-echo-server` 内置参考 stdio 服务器），桌面端从 `sandbox/plugins` 加载。
+- **草图约束、放样与路径扫掠扩展**：`crates/harness-cad/src/sketch.rs` 实现 `SketchConstraint`（parallel / perpendicular / tangent / length / distance / angle）与最小范数 Gauss-Newton 求解器；`Feature::Extrude` / `Revolve` / `PathSweep` 接入约束求解与 `constraint_<1-based index>_value` 绑定；新增 `Feature::Loft` 与 `Feature::PathSweep`（复放样 `BRepOffsetAPI_ThruSections`、匹配截面/内孔导线、`BRepShape` 布尔组合），`document/replay/loft.rs` 负责导线构造与重放；`geometry_loft` / `geometry_path_sweep` 工具、`ToolExecutor`、桌面与无头执行器、FeatureEditor（约束/路径/截面/`ruled` 编辑）和 14 个高级草图评测场景接入；`harness-eval` 扩展至 100 个场景（含约束求解与编辑、相切约束、约束绑定与回滚、放样/带孔放样/放样编辑、路径扫掠/折线路径编辑/约束绑定、约束与放样工程往返、外部 STEP 导入与标准视图/显示模式/截图及恢复）并更新基线。
+- **验证证据**：`cargo check --workspace`、`npm --prefix web run build`、`cargo build --release -p desktop` 通过；`cargo run --release -p harness-eval -- --report target/eval-report.json --baseline benchmarks/baseline.json --drift-report target/eval-drift.json` 输出 `passed=100/100 verification_rate=0.930 recovery_rate=1.000 avg_tool_calls=2.710 total_tool_calls=271 total_tool_failures=38`、`baseline: match` 且零漂移。
 
 
 

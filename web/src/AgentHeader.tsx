@@ -46,22 +46,22 @@ export default function AgentHeader({
       <div className="agent-header-actions">
         <button
           type="button"
-          className="agent-export-button"
+          className="agent-icon-button"
           onClick={onOpenHistory}
           title={t("app.sessionHistoryTitle")}
+          aria-label={t("app.sessionHistory")}
         >
-          <FolderIcon size={12} />
-          {t("app.sessionHistory")}
+          <FolderIcon size={13} />
         </button>
         <button
           type="button"
-          className="agent-export-button"
+          className="agent-icon-button"
           onClick={onExportConversation}
           disabled={exportBusy}
-          title={t("app.exportConversationTitle")}
+          title={exportBusy ? t("app.exporting") : t("app.exportConversationTitle")}
+          aria-label={t("app.exportConversation")}
         >
-          <DownloadIcon size={12} />
-          {exportBusy ? t("app.exporting") : t("app.exportConversation")}
+          <DownloadIcon size={13} />
         </button>
         <select
           className="mode-select agent-mode-select"

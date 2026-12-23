@@ -331,6 +331,20 @@ const en = {
     "Save the active CAD document feature history as a project file inside the sandbox projects directory.",
   "tool.desc.project.load":
     "Load a saved CAD project from the sandbox projects directory and replay its feature history.",
+  "tool.desc.parameter.set":
+    "Add or update a document parameter expression and replay bound features atomically.",
+  "tool.desc.parameter.list":
+    "List document parameters with expressions and values, plus feature parameter bindings.",
+  "tool.desc.parameter.delete":
+    "Delete a document parameter when no parameter or binding references it.",
+  "tool.desc.feature.bind":
+    "Bind a scalar feature parameter to an expression over document parameters.",
+  "tool.desc.feature.unbind":
+    "Remove a feature parameter binding and freeze its evaluated value.",
+  "tool.desc.geometry.extrude":
+    "Extrude a closed 2D sketch profile on an origin plane into a solid.",
+  "tool.desc.geometry.revolve":
+    "Revolve a closed 2D sketch profile around an origin axis into a solid.",
 
   "params.featureTree": "Feature tree",
   "params.noHistory":
@@ -342,6 +356,39 @@ const en = {
   "params.rebuilding": "rebuilding",
   "params.live": "live",
   "params.newPrimitive": "New primitive",
+
+  "param.title": "Document parameters",
+  "param.empty":
+    "No document parameters yet. Add a name and expression such as width_param = 4 / 2, then bind feature dimensions to it.",
+  "param.namePlaceholder": "name",
+  "param.nameAria": "Parameter name",
+  "param.expressionPlaceholder": "expression, e.g. p1 * 3",
+  "param.expressionAria": "Parameter expression",
+  "param.add": "Add",
+  "param.apply": "Apply",
+  "param.saving": "Applying...",
+  "param.delete": "Delete",
+  "param.deleteTitle": "Delete parameter {name}",
+  "param.bindings": "Feature bindings",
+  "param.featureBindings": "Parameter bindings",
+  "param.bind": "Bind",
+  "param.unbind": "Unbind",
+  "param.errorRequired": "Parameter name and expression are required.",
+  "param.errorFeatureMissing": "Feature {feature} is no longer in the document history.",
+  "bind.param.radius": "Radius",
+  "bind.param.distance": "Distance",
+  "bind.param.thickness": "Thickness",
+  "bind.param.ltx": "Taper length ltx",
+  "bind.param.angle_deg": "Angle (deg)",
+  "bind.param.translate_x": "Offset X",
+  "bind.param.translate_y": "Offset Y",
+  "bind.param.translate_z": "Offset Z",
+  "bind.param.rotate_x": "Rotation X (deg)",
+  "bind.param.rotate_y": "Rotation Y (deg)",
+  "bind.param.rotate_z": "Rotation Z (deg)",
+  "bind.param.count": "Count",
+  "bind.param.steps": "Steps",
+  "bind.param.axis": "Revolve axis (1=x, 2=y, 3=z)",
 
   "feature.unavailable": "Feature detail is unavailable for this history entry.",
   "feature.editTitle": "Edit feature {index}",
@@ -355,6 +402,17 @@ const en = {
   "feature.rotate": "Rotate (deg)",
   "feature.radius": "Radius",
   "feature.edgeIndices": "Edge indices",
+  "feature.plane": "Sketch plane",
+  "feature.profile": "Profile points [u, v]",
+  "feature.holes": "Hole loops [u, v], separated by |",
+  "feature.sketchOperation": "Combine with active model",
+  "feature.extrudeHeight": "Extrude height",
+  "feature.revolveAxis": "Revolve axis",
+  "feature.angleDeg": "Revolution angle (deg)",
+  "feature.constraints": "Sketch constraints (JSON)",
+  "feature.path": "Sweep path points [u, v]",
+  "feature.sections": "Loft sections (JSON)",
+  "feature.ruled": "Ruled surfaces",
   "feature.apply": "Apply edit",
   "feature.applying": "Applying...",
   "feature.reset": "Reset",

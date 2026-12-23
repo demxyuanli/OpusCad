@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 
 import { useI18n } from "./i18n";
 import TimelineEntryView from "./TimelineEntryView";
@@ -16,6 +16,29 @@ type ChatTimelineProps = {
   onRewindCheckpoint: (checkpointId: string) => void;
 };
 
+type Turn = {
+  key: number;
+  head: TimelineEntry[];
+  body: TimelineEntry[];
+};
+
+function groupTurns(timeline: TimelineEntry[]): Turn[] {
+  const turns: Turn[] = [];
+  for (const entry of timeline) {
+    const isHead = entry.kind === "checkpoint" || entry.kind === "user";
+    if (isHead || turns.length === 0) {
+      turns.push({ key: entry.id, head: [], body: [] });
+    }
+    const turn = turns[turns.length - 1];
+    if (isHead) {
+      turn.head.push(entry);
+    } else {
+      turn.body.push(entry);
+    }
+  }
+  return turns;
+}
+
 export default function ChatTimeline({
   scrollRef,
   timeline,
@@ -28,28 +51,47 @@ export default function ChatTimeline({
   onRewindCheckpoint,
 }: ChatTimelineProps) {
   const { t } = useI18n();
+  const turns = useMemo(() => groupTurns(timeline), [timeline]);
   return (
     <div className="chat-scroll" ref={scrollRef}>
-      {timeline.map((entry) => (
-        <TimelineEntryView
-          key={entry.id}
-          entry={entry}
-          onApproval={onApproval}
-          approvalBusyId={approvalBusyId}
-          onPlanConfirm={onPlanConfirm}
-          onPlanReject={onPlanReject}
-          onRewindCheckpoint={onRewindCheckpoint}
-          planBusy={planBusy}
-        />
+      {turns.map((turn) => (
+        <section className="turn" key={turn.key}>
+          {turn.head.map((entry) => (
+            <TimelineEntryView
+              key={entry.id}
+              entry={entry}
+              onApproval={onApproval}
+              approvalBusyId={approvalBusyId}
+              onPlanConfirm={onPlanConfirm}
+              onPlanReject={onPlanReject}
+              onRewindCheckpoint={onRewindCheckpoint}
+              planBusy={planBusy}
+            />
+          ))}
+          {turn.body.length > 0 ? (
+            <div className="turn-log">
+              {turn.body.map((entry) => (
+                <TimelineEntryView
+                  key={entry.id}
+                  entry={entry}
+                  onApproval={onApproval}
+                  approvalBusyId={approvalBusyId}
+                  onPlanConfirm={onPlanConfirm}
+                  onPlanReject={onPlanReject}
+                  onRewindCheckpoint={onRewindCheckpoint}
+                  planBusy={planBusy}
+                />
+              ))}
+            </div>
+          ) : null}
+        </section>
       ))}
       {sending ? (
         <div className="typing-row">
-          <span className="assistant-avatar">
-            <span className="typing-dots">
-              <span />
-              <span />
-              <span />
-            </span>
+          <span className="typing-dots">
+            <span />
+            <span />
+            <span />
           </span>
           <span className="typing-text">{t("app.typing")}</span>
         </div>

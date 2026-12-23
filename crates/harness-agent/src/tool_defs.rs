@@ -5,8 +5,8 @@ use harness_plugin::PluginRegistry;
 use serde_json::{json, Value};
 
 use crate::tool_args::{
-    parse_boolean_args, parse_fillet_args, parse_feature_target, read_number, read_string,
-    spec_from_args, tool_kind,
+    constraint_schema, loft_section_schema, parse_boolean_args, parse_fillet_args,
+    parse_feature_target, read_number, read_string, spec_from_args, tool_kind,
 };
 use crate::tool_defs_extra::extra_tool_definitions;
 use crate::tools::display_tool_name;
@@ -313,7 +313,7 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "feature_edit".to_string(),
-            description: "Edit parameters of one feature selected by 1-based index, stable id, or target_name and replay the feature chain. Provide name to rename the feature. Primitive/wedge features accept dimensions; boolean features accept operation, operand_kind, operand dimensions, translate, and rotate_deg; transform features accept translate and rotate_deg; fillet accepts radius and edges; chamfer accepts distance and edges; shell accepts thickness and opening_faces; pattern accepts count, translate, rotate_deg; mirror accepts plane and keep_original; sweep accepts steps, translate, rotate_deg. If replay or verification fails, the document is left unchanged and the error names the failing feature.".to_string(),
+            description: "Edit parameters of one feature selected by 1-based index, stable id, or target_name and replay the feature chain. Provide name to rename the feature. Primitive/wedge features accept dimensions; extrude accepts plane, profile, holes, constraints, operation, height; revolve accepts plane, profile, holes, constraints, operation, axis, angle_deg; loft accepts plane, sections, operation, ruled; path_sweep accepts plane, profile, holes, constraints, path, operation, ruled; boolean features accept operation, operand_kind, operand dimensions, translate, and rotate_deg; transform features accept translate and rotate_deg; fillet accepts radius and edges; chamfer accepts distance and edges; shell accepts thickness and opening_faces; pattern accepts count, translate, rotate_deg; mirror accepts plane and keep_original; sweep accepts steps, translate, rotate_deg. If replay or verification fails, the document is left unchanged and the error names the failing feature.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -337,7 +337,7 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
                     "operation": {
                         "type": "string",
                         "enum": ["cut", "fuse", "common"],
-                        "description": "New boolean operation for a boolean feature.",
+                        "description": "New boolean operation for a boolean feature, or the active-model combine mode for an extrude or revolve feature.",
                     },
                     "operand_kind": {
                         "type": "string",
@@ -384,7 +384,59 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
                     "steps": { "type": "integer", "minimum": 2, "maximum": 64, "description": "Sweep section count." },
                     "ltx": number("Wedge top X length between 0 and dx."),
                     "keep_original": { "type": "boolean", "description": "Whether a mirror feature keeps the original shape." },
-                    "plane": { "type": "string", "enum": ["xy", "yz", "zx"], "description": "Mirror plane." },
+                    "plane": { "type": "string", "enum": ["xy", "yz", "zx"], "description": "Mirror or sketch plane." },
+                    "profile": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 257,
+                        "items": {
+                            "type": "array",
+                            "items": { "type": "number" },
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        "description": "New closed polygon [u, v] profile for an extrude or revolve feature.",
+                    },
+                    "holes": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 257,
+                            "items": {
+                                "type": "array",
+                                "items": { "type": "number" },
+                                "minItems": 2,
+                                "maxItems": 2,
+                            },
+                        },
+                        "description": "New closed inner hole loops [u, v] for an extrude or revolve feature; pass an empty array to remove holes.",
+                    },
+                    "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Revolution axis for a revolve feature." },
+                    "angle_deg": number("Revolution sweep angle in degrees in (0, 360] for a revolve feature."),
+                    "constraints": {
+                        "type": "array",
+                        "items": constraint_schema(),
+                        "description": "Sketch constraints for an extrude, revolve, or path_sweep profile. Edge and vertex indices are 0-based on the normalized profile before solving.",
+                    },
+                    "sections": {
+                        "type": "array",
+                        "items": loft_section_schema(),
+                        "description": "Offset sketch sections for a loft feature; provide at least two sections with strictly increasing offsets.",
+                    },
+                    "path": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 64,
+                        "items": {
+                            "type": "array",
+                            "items": { "type": "number" },
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        "description": "Open planar polyline path [u, v] for a path_sweep feature.",
+                    },
+                    "ruled": { "type": "boolean", "description": "Whether loft or path_sweep connects sections with ruled or smoothed surfaces." },
                 },
                 "additionalProperties": false,
             }),
@@ -481,6 +533,10 @@ pub fn tool_step_label(canonical: &str, args: &Value) -> String {
             _ => "Load CAD project".to_string(),
         },
         "geometry_build_wedge" => "Build wedge with dogs kernel".to_string(),
+        "geometry_extrude" => "Extrude sketch profile".to_string(),
+        "geometry_revolve" => "Revolve sketch profile".to_string(),
+        "geometry_loft" => "Loft sketch sections".to_string(),
+        "geometry_path_sweep" => "Sweep sketch profile along path".to_string(),
         "geometry_chamfer" => match read_number(args, "distance") {
             Ok(Some(distance)) => format!("Chamfer edges with distance {distance:.2}"),
             _ => "Chamfer active CAD model edges".to_string(),
@@ -506,6 +562,30 @@ pub fn tool_step_label(canonical: &str, args: &Value) -> String {
             _ => "Switch viewport standard view".to_string(),
         },
         "viewport_capture" => "Capture viewport snapshot".to_string(),
+        "parameter_set" => match (read_string(args, "name"), read_string(args, "expression")) {
+            (Ok(Some(name)), Ok(Some(expression))) => {
+                format!("Set parameter {name} = {expression}")
+            }
+            _ => "Set document parameter".to_string(),
+        },
+        "parameter_list" => "List document parameters".to_string(),
+        "parameter_delete" => match read_string(args, "name") {
+            Ok(Some(name)) => format!("Delete parameter {name}"),
+            _ => "Delete document parameter".to_string(),
+        },
+        "feature_bind" => match read_string(args, "parameter") {
+            Ok(Some(parameter)) => match read_string(args, "expression") {
+                Ok(Some(expression)) => {
+                    format!("Bind feature parameter {parameter} = {expression}")
+                }
+                _ => format!("Bind feature parameter {parameter}"),
+            },
+            _ => "Bind feature parameter".to_string(),
+        },
+        "feature_unbind" => match read_string(args, "parameter") {
+            Ok(Some(parameter)) => format!("Unbind feature parameter {parameter}"),
+            _ => "Unbind feature parameter".to_string(),
+        },
         _ => format!("Run {}", display_tool_name(canonical)),
     }
 }

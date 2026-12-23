@@ -45,25 +45,25 @@ const zhCN: HelpGuideContent = {
               index: "02",
               tag: "描述",
               title: "用自然语言描述任务",
-              body: "在 Agent 面板选择工作模式（问答 / 规划 / 建模 / 检查，默认建模），再在输入框描述模型或修改需求，例如“Create a box 4 x 3 x 2”“Chamfer edge 0 distance 0.2”或“Measure the model”。规划模式会先给出计划，确认后才写入文档；智能体会流式展示推理、执行计划、检查点与工具调用卡片。",
+              body: "在 Agent 面板选择工作模式（问答 / 规划 / 建模 / 检查，默认建模），再在输入框描述模型或修改需求，例如“Create a box 4 x 3 x 2”“Chamfer edge 0 distance 0.2”或“Measure the model”。规划模式会先给出计划，确认后才写入文档；智能体会流式展示推理、执行计划、检查点与工具调用行（默认折叠为一行摘要，可展开查看参数与输出）。",
             },
             {
               index: "03",
               tag: "审批",
               title: "处理审批",
-              body: "导入、导出、工程保存与加载属于需要确认的工具：智能体会暂停，并在输入框上方显示审批栏，也可在工具卡内批准或拒绝，超时时间为 300 秒。",
+              body: "导入、导出、工程保存与加载属于需要确认的工具：智能体会暂停，并在输入框上方显示审批栏，也可在工具行内批准或拒绝，超时时间为 300 秒。",
             },
             {
               index: "04",
               tag: "特征",
               title: "查看并编辑参数化特征",
-              body: "打开“参数”Dock，在特征树中选择特征（按索引、稳定 FeatureId 或名称定位），可编辑原始体、布尔、变换、圆角、倒角、抽壳、阵列、镜像、扫掠等参数并重命名。重放成功后显示五项验证与体积、面积指标；失败则保持原状态。可用 Query 工具测量、查看面边拓扑或按轴剖切，也可切换标准视图或调用视口截图。",
+              body: "打开“参数”Dock，顶部可新增/编辑/删除文档参数表达式并查看求值结果与绑定列表；在特征树中选择特征（按索引、稳定 FeatureId 或名称定位），可编辑原始体、布尔、变换、圆角、倒角、抽壳、草图拉伸/旋转（轮廓、内孔、约束与路径）、放样截面、路径扫掠、阵列、镜像、扫掠等参数并重命名，也可将标量尺寸、向量分量（平移/旋转）、整数（阵列数量/扫掠步数）、旋转轴选择器或草图约束尺寸（constraint_<index>_value）绑定到参数表达式，修改参数后整条特征链原子重放，解绑时冻结当前求值。重放成功后显示五项验证与体积、面积指标；失败则保持原状态。可用 Query 工具测量、查看面边拓扑或按轴剖切，也可切换标准视图或调用视口截图。",
             },
             {
               index: "05",
               tag: "文件",
               title: "保存、导出与重新加载",
-              body: "在“工作区”Dock 导入 STEP / BREP、保存或加载 .3dxproj 工程、打开沙箱目录。工程文件保存完整特征历史，重新加载时按历史重放。",
+              body: "在“工作区”Dock 导入 STEP / BREP、保存或加载 .3dxproj 工程、打开沙箱目录。工程文件（格式 v5）保存完整特征历史、草图拉伸/旋转/放样/路径扫掠特征（含约束、内孔与组合操作）、命名参数表达式与特征绑定，重新加载时按历史重放。",
             },
             {
               index: "06",
@@ -147,8 +147,8 @@ const zhCN: HelpGuideContent = {
           items: [
             {
               tag: "APPROVAL",
-              title: "工具卡停在“需要审批”",
-              body: "文件导入、导出与工程保存 / 加载默认标记为需要确认。请在输入框上方审批栏或工具卡内点击批准 / 拒绝；请求超时或已被处理后再次点击会提示失效。",
+              title: "工具行停在“需要审批”",
+              body: "文件导入、导出与工程保存 / 加载默认标记为需要确认。请在输入框上方审批栏或工具行内点击批准 / 拒绝；请求超时或已被处理后再次点击会提示失效。",
             },
             {
               tag: "ROLLBACK",
@@ -171,7 +171,7 @@ const zhCN: HelpGuideContent = {
           kind: "callout",
           tone: "accent",
           title: "想了解完整设计？",
-          text: "“设计蓝图”主题描述了 AI CAD Agent Harness v2.0 的视觉语言、Agent 协作模型、参数化特征深度、生态扩展与四阶段实施记录；R1–R4 均已实现并通过 53 场景评测基线验证。",
+          text: "“设计蓝图”主题描述了 AI CAD Agent Harness v2.0 的视觉语言、Agent 协作模型、参数化特征深度、命名参数表达式与特征绑定、草图拉伸/旋转（含多内孔与切除/求交）、草图约束求解、放样与路径扫掠、生态扩展与四阶段实施记录；R1–R4、参数表达式/绑定（标量/向量/整数/旋转轴/约束尺寸）、草图约束与草图驱动特征均已实现并通过 97 场景评测基线验证。",
         },
       ],
     },
@@ -214,19 +214,19 @@ const en: HelpGuideContent = {
               index: "03",
               tag: "APPROVAL",
               title: "Handle approvals",
-              body: "Import, export, project save, and project load require confirmation: the agent pauses and shows the approval bar above the composer, and you can also approve or reject inside the tool card. Requests time out after 300 seconds.",
+              body: "Import, export, project save, and project load require confirmation: the agent pauses and shows the approval bar above the composer, and you can also approve or reject inside the tool row. Requests time out after 300 seconds.",
             },
             {
               index: "04",
               tag: "FEATURES",
               title: "Inspect and edit parametric features",
-              body: "Open the Parameters dock and select a feature in the tree (by index, stable FeatureId, or name) to edit primitive, boolean, transform, fillet, chamfer, shell, pattern, mirror, sweep parameters or rename it. A successful replay shows the five verification checks plus volume and area; a failure keeps the previous state. Use Query tools to measure, list face/edge topology, or slice with an axis plane, and switch standard views or capture the viewport.",
+              body: "Open the Parameters dock to add, edit, or delete named document parameters with expressions, see evaluated values and active bindings, and select a feature in the tree (by index, stable FeatureId, or name) to edit primitive, boolean, transform, fillet, chamfer, shell, sketch extrude/revolve (profile, holes, constraints, path), loft sections, path sweep, pattern, mirror, sweep parameters or rename it. Scalar dimensions, vector components (translate/rotate), integers (pattern count / sweep steps), the revolve axis selector, and dimensional sketch constraints (constraint_<index>_value) can be bound to parameter expressions so changing a parameter atomically replays the feature chain and unbinding freezes the evaluated value. A successful replay shows the five verification checks plus volume and area; a failure keeps the previous state. Use Query tools to measure, list face/edge topology, or slice with an axis plane, and switch standard views or capture the viewport.",
             },
             {
               index: "05",
               tag: "FILES",
               title: "Save, export, and reload",
-              body: "Use the Workspace dock to import STEP / BREP, save or load .3dxproj projects, and open the sandbox folders. Project files store the full feature history and replay it on load.",
+              body: "Use the Workspace dock to import STEP / BREP, save or load .3dxproj projects, and open the sandbox folders. Project files (format v5) store the full feature history, sketch extrude/revolve/loft/path_sweep features (including optional constraints, inner holes, sections, paths, ruled options, and combine operations), named parameter expressions, and feature bindings, and replay them on load.",
             },
             {
               index: "06",
@@ -310,8 +310,8 @@ const en: HelpGuideContent = {
           items: [
             {
               tag: "APPROVAL",
-              title: "A tool card stays on approval required",
-              body: "File import, export, and project save / load are marked confirmation required. Approve or reject in the bar above the composer or inside the card; a stale request reports that it is no longer pending.",
+              title: "A tool row stays on approval required",
+              body: "File import, export, and project save / load are marked confirmation required. Approve or reject in the bar above the composer or inside the tool row; a stale request reports that it is no longer pending.",
             },
             {
               tag: "ROLLBACK",
@@ -334,7 +334,7 @@ const en: HelpGuideContent = {
           kind: "callout",
           tone: "accent",
           title: "Looking for the full design?",
-          text: "The Design blueprint topic covers the AI CAD Agent Harness v2.0 visual language, agent collaboration model, parametric feature depth, ecosystem extensions, and the R1–R4 implementation record; R1–R4 are implemented and verified by the 53-scenario eval baseline.",
+          text: "The Design blueprint topic covers the AI CAD Agent Harness v2.0 visual language, agent collaboration model, parametric feature depth, named parameter expressions and feature bindings, sketch extrude/revolve (including multi-wire holes and cut/common booleans), sketch constraint solving, loft and path sweep, ecosystem extensions, and the R1–R4 implementation record; R1–R4 plus parameter expressions/bindings (scalar/vector/integer/axis/constraint dimensions) and sketch features are implemented and verified by the 97-scenario eval baseline.",
         },
       ],
     },

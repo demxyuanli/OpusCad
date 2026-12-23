@@ -417,6 +417,18 @@ fn tool_descriptors() -> Vec<ToolDescriptor> {
             "auto",
         ),
         tool(
+            "geometry.extrude",
+            "geometry",
+            "Extrude a closed 2D sketch profile with optional inner holes into a solid.",
+            "auto",
+        ),
+        tool(
+            "geometry.revolve",
+            "geometry",
+            "Revolve a closed 2D sketch profile with optional inner holes around an origin axis into a solid.",
+            "auto",
+        ),
+        tool(
             "geometry.pattern",
             "geometry",
             "Create a fused linear or circular pattern of the active model.",
@@ -462,6 +474,36 @@ fn tool_descriptors() -> Vec<ToolDescriptor> {
             "viewport.capture",
             "viewport",
             "Capture the rustcoin3d viewport to a PNG image for visual inspection.",
+            "auto",
+        ),
+        tool(
+            "parameter.set",
+            "parameter",
+            "Add or update a named document parameter expression and replay bound features.",
+            "auto",
+        ),
+        tool(
+            "parameter.list",
+            "parameter",
+            "List document parameters with evaluated values and feature bindings.",
+            "auto",
+        ),
+        tool(
+            "parameter.delete",
+            "parameter",
+            "Delete an unreferenced document parameter.",
+            "auto",
+        ),
+        tool(
+            "feature.bind",
+            "feature",
+            "Bind one feature parameter (scalar, vector component, integer, or revolve axis) to an expression over document parameters.",
+            "auto",
+        ),
+        tool(
+            "feature.unbind",
+            "feature",
+            "Unbind a feature parameter and freeze its current evaluated value.",
             "auto",
         ),
     ]

@@ -3,6 +3,10 @@ import type {
   CadSpecDetail,
   FeatureDetail,
   FeatureEditInput,
+  LoftSection,
+  MirrorPlaneName,
+  RevolveAxisName,
+  SketchConstraint,
 } from "./types";
 
 export const BOOLEAN_OPERATIONS = [
@@ -33,8 +37,90 @@ export type FeatureEditForm = {
   count: number;
   steps: number;
   keepOriginal: boolean;
-  plane: "xy" | "yz" | "zx";
+  plane: MirrorPlaneName;
+  profileText: string;
+  holesText: string;
+  sketchOperation: string;
+  extrudeHeight: number;
+  revolveAxis: RevolveAxisName;
+  angleDeg: number;
+  constraintsText: string;
+  pathText: string;
+  sectionsText: string;
+  ruled: boolean;
 };
+
+export function formatConstraints(constraints: SketchConstraint[] | undefined): string {
+  return constraints && constraints.length > 0 ? JSON.stringify(constraints, null, 2) : "";
+}
+
+export function parseConstraints(text: string): SketchConstraint[] {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return [];
+  }
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return Array.isArray(value) ? (value as SketchConstraint[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function formatSections(sections: LoftSection[]): string {
+  return JSON.stringify(sections, null, 2);
+}
+
+export function parseSections(text: string): LoftSection[] {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return [];
+  }
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return Array.isArray(value) ? (value as LoftSection[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function formatProfile(profile: number[][]): string {
+  return profile.map((point) => `${point[0]}, ${point[1]}`).join("; ");
+}
+
+export function formatProfiles(profiles: number[][][]): string {
+  return profiles.map(formatProfile).join(" | ");
+}
+
+export function parseProfiles(text: string): [number, number][][] {
+  return text
+    .split("|")
+    .map((chunk) => parseProfile(chunk))
+    .filter((points) => points.length > 0);
+}
+
+export function parseProfile(text: string): [number, number][] {
+  const points: [number, number][] = [];
+  const rows = text
+    .split(/[\n;]+/)
+    .map((row) => row.trim())
+    .filter((row) => row.length > 0);
+  for (const row of rows) {
+    const parts = row
+      .split(/[\s,]+/)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (parts.length !== 2) {
+      continue;
+    }
+    const u = Number(parts[0]);
+    const v = Number(parts[1]);
+    if (Number.isFinite(u) && Number.isFinite(v)) {
+      points.push([u, v]);
+    }
+  }
+  return points;
+}
 
 export function specFields(kind: string): CadField[] {
   const model = CAD_MODELS.find((item) => item.id === kind);
@@ -80,6 +166,16 @@ function baseForm(): FeatureEditForm {
     steps: 3,
     keepOriginal: false,
     plane: "xy",
+    profileText: "0, 0; 2, 0; 2, 2; 0, 2",
+    holesText: "",
+    sketchOperation: "fuse",
+    extrudeHeight: 2,
+    revolveAxis: "y",
+    angleDeg: 360,
+    constraintsText: "",
+    pathText: "0, 0; 4, 0",
+    sectionsText: "",
+    ruled: false,
   };
 }
 
@@ -135,6 +231,46 @@ export function initialFeatureForm(detail: FeatureDetail | null): FeatureEditFor
           height: detail.dz,
         },
         distance: detail.ltx,
+      };
+    case "extrude":
+      return {
+        ...base,
+        plane: detail.plane,
+        profileText: formatProfile(detail.profile),
+        holesText: formatProfiles(detail.holes ?? []),
+        constraintsText: formatConstraints(detail.constraints),
+        sketchOperation: detail.operation ?? "fuse",
+        extrudeHeight: detail.height,
+      };
+    case "revolve":
+      return {
+        ...base,
+        plane: detail.plane,
+        profileText: formatProfile(detail.profile),
+        holesText: formatProfiles(detail.holes ?? []),
+        constraintsText: formatConstraints(detail.constraints),
+        sketchOperation: detail.operation ?? "fuse",
+        revolveAxis: detail.axis,
+        angleDeg: detail.angle_deg,
+      };
+    case "loft":
+      return {
+        ...base,
+        plane: detail.plane,
+        sectionsText: formatSections(detail.sections),
+        sketchOperation: detail.operation ?? "fuse",
+        ruled: detail.ruled ?? false,
+      };
+    case "path_sweep":
+      return {
+        ...base,
+        plane: detail.plane,
+        profileText: formatProfile(detail.profile),
+        holesText: formatProfiles(detail.holes ?? []),
+        constraintsText: formatConstraints(detail.constraints),
+        pathText: formatProfile(detail.path),
+        sketchOperation: detail.operation ?? "fuse",
+        ruled: detail.ruled ?? false,
       };
     case "pattern":
       return {
@@ -226,6 +362,46 @@ export function buildFeatureEdit(
       };
     case "wedge":
       return { ...name, ...specPatch(form.spec), ...(form.distance > 0 ? { ltx: form.distance } : {}) };
+    case "extrude":
+      return {
+        ...name,
+        plane: form.plane,
+        profile: parseProfile(form.profileText),
+        holes: parseProfiles(form.holesText),
+        constraints: parseConstraints(form.constraintsText),
+        operation: form.sketchOperation,
+        height: form.extrudeHeight,
+      };
+    case "revolve":
+      return {
+        ...name,
+        plane: form.plane,
+        profile: parseProfile(form.profileText),
+        holes: parseProfiles(form.holesText),
+        constraints: parseConstraints(form.constraintsText),
+        operation: form.sketchOperation,
+        axis: form.revolveAxis,
+        angle_deg: form.angleDeg,
+      };
+    case "loft":
+      return {
+        ...name,
+        plane: form.plane,
+        sections: parseSections(form.sectionsText),
+        operation: form.sketchOperation,
+        ruled: form.ruled,
+      };
+    case "path_sweep":
+      return {
+        ...name,
+        plane: form.plane,
+        profile: parseProfile(form.profileText),
+        holes: parseProfiles(form.holesText),
+        constraints: parseConstraints(form.constraintsText),
+        path: parseProfile(form.pathText),
+        operation: form.sketchOperation,
+        ruled: form.ruled,
+      };
     case "pattern":
       return {
         ...name,

@@ -17,7 +17,7 @@ const content: DesignDocumentContent = {
   alternativesLabel: "备选",
   footerTitle: "后续演进",
   footerText:
-    "D1–D4 已确认，R1–R4 全部落地并通过 cargo check、前端构建、Release 构建与 58 场景评测基线验证。后续可按需扩展 3D 编辑手柄、草图约束求解与参数表达式。",
+    "D1–D4 已确认，R1–R4 以及命名参数表达式、特征参数绑定（标量/向量分量/整数/旋转轴/约束尺寸）、草图驱动拉伸/旋转/放样/路径扫掠、草图约束求解、多内孔闭环与切除/求交布尔均已落地，并通过 cargo check、前端构建、Release 构建与 97 场景评测基线验证。后续可继续扩展 3D 编辑手柄、圆弧/圆约束与 NURBS 曲面造型。",
   topLabel: "回到顶部",
   sections: [
     {
@@ -96,7 +96,7 @@ const content: DesignDocumentContent = {
             "目标工作台结构。标题栏窗口按钮前放置“?”帮助图标；点击后以弹窗打开帮助，本设计文档作为“设计蓝图”主题显示，不占用 Dock 与视口空间。",
           legend: [
             "左侧导航：会话、快捷提示、内核原始体、场景、提供方与设置；可折叠以让出画布。",
-            "Agent 任务流：计划轨、带验证印章的工具卡、检查点标记，以及固定在输入框上方的审批栏。",
+            "Agent 任务流：每回合一条轨道上的扁平条目、内联验证结果的工具行、检查点分隔线，以及固定在输入框上方的审批栏。",
             "原生视口：主画布；文档标签、标准视图、显示模式与撤销/重做位于它的边缘。",
             "右侧 Dock：检查器、参数、工作区、评测、运行时；标题栏右侧的“?”图标打开帮助弹窗，内含快速上手、工具参考与“设计蓝图”。",
           ],
@@ -113,7 +113,7 @@ const content: DesignDocumentContent = {
             {
               tag: "设计原则",
               title: "证据在流程中",
-              body: "工具卡内联展示验证印章、体积、包围盒与耗时。用户无需切到另一个面板确认某一步是否成功。",
+              body: "工具行内联展示验证结果、体积、包围盒与耗时，并默认折叠为一行摘要，按需展开。用户无需切到另一个面板确认某一步是否成功。",
             },
             {
               tag: "设计原则",
@@ -133,7 +133,7 @@ const content: DesignDocumentContent = {
           headers: ["分区", "职责", "当前实现"],
           rows: [
             ["左侧导航", "会话、快捷提示、原始体、场景、设置", "可折叠为图标轨道（54px）；模型提供方与设置入口常驻"],
-            ["Agent 任务流", "对话、计划、工具卡、审批", "工作模式选择、计划确认、计划轨、检查点芯片与回退、验证印章、结构化提示"],
+            ["Agent 任务流", "对话、计划、工具行、审批", "工作模式选择、计划确认、计划步骤、检查点分隔线与回退、内联验证结果、结构化提示"],
             ["视口", "原生 B-Rep 渲染", "文档标签、撤销/重做、显示模式、标准视图、相机复位与视口截图"],
             ["右侧 Dock", "检查与辅助工具", "检查器、参数（特征树表单）、工作区、评测、运行时；帮助改为标题栏图标弹窗"],
             ["状态栏", "渲染健康、帧数、拾取", "单位、体积/面积、最近验证摘要、显示模式与选中实体"],
@@ -221,7 +221,7 @@ const content: DesignDocumentContent = {
       blocks: [
         {
           kind: "lead",
-          text: "原始体、布尔、变换与圆角验证了“验证优先”的流程。R3 沿 dogs 真实内核补齐楔形、倒角、抽壳、阵列、镜像与扫掠特征，引入稳定 FeatureId/名称与查询工具，并把工程格式升级到 v3（兼容 v1/v2）；所有新特征都遵循参数校验 → 重放 → 五项验证 → 失败原子回滚。",
+          text: "原始体、布尔、变换与圆角验证了“验证优先”的流程。R3 沿 dogs 真实内核补齐楔形、倒角、抽壳、阵列、镜像与扫掠特征，引入稳定 FeatureId/名称与查询工具，并把工程格式升级到 v3；命名参数表达式（四则/乘方/pi/数学函数、依赖图与环路检测）与特征参数绑定引入工程格式 v4；最新阶段加入草图驱动拉伸与旋转、草图约束求解、放样与沿路径扫掠（复用 dogs 平面拉伸/旋转与 BRepOffsetAPI_ThruSections，含轮廓校验、活动模型融合、平面/轮廓/约束/内孔/截面/路径/高度/轴/角度编辑、angle_deg 与 constraint_<index>_value 参数绑定）以及工程格式 v5（兼容 v1/v2/v3/v4）；参数绑定进一步覆盖向量分量（平移/旋转）、整数（阵列数量/扫掠步数）与旋转轴选择器，共 21 项静态参数加约束尺寸动态绑定。所有新特征都遵循参数校验 → 重放 → 五项验证 → 失败原子回滚。",
         },
         {
           kind: "figure",
@@ -237,14 +237,15 @@ const content: DesignDocumentContent = {
             [
               "建模 Model",
               "创建与修改 B-Rep 特征",
-              "geometry.chamfer, geometry.shell, geometry.build_wedge, geometry.pattern, geometry.mirror, geometry.sweep",
+              "geometry.chamfer, geometry.shell, geometry.build_wedge, geometry.pattern, geometry.mirror, geometry.sweep, geometry.extrude, geometry.revolve",
               "自动",
             ],
             ["变换 Transform", "移动与定向实体", "geometry.transform", "自动"],
+            ["参数 Parameters", "命名表达式与特征参数绑定（标量/向量分量/整数/旋转轴）", "parameter.set, parameter.list, parameter.delete, feature.bind, feature.unbind（只读模式允许 list）", "自动"],
             ["视图 View", "控制用户所见", "viewport.set_standard_view, viewport.capture（含显示模式与相机复位）", "自动"],
             ["文档 Document", "历史、编辑、检查点回退", "feature.edit（按索引/ID/名称）, document.history, document.undo/redo；检查点回退由宿主命令驱动", "自动"],
-            ["文件 IO", "文件与工程", "file.import, file.export, project.save, project.load（工程 v3 兼容 v1/v2）", "确认"],
-            ["评测 Eval", "基准与报告", "harness-eval 58 场景、基线对比与漂移报告；插件工具与外部 MCP stdio 工具由 Schema 动态注册", "自动/插件声明"],
+            ["文件 IO", "文件与工程", "file.import, file.export, project.save, project.load（工程 v5 含草图特征、参数与绑定，兼容 v1/v2/v3/v4）", "确认"],
+            ["评测 Eval", "基准与报告", "harness-eval 97 场景（含草图约束、放样与路径扫掠）、基线对比与漂移报告；插件工具与外部 MCP stdio 工具由 Schema 动态注册", "自动/插件声明"],
           ],
         },
         {
@@ -259,12 +260,12 @@ const content: DesignDocumentContent = {
             {
               tag: "内核",
               title: "更多特征类型",
-              body: "倒角、抽壳、阵列、镜像与扫掠遵循同一流水线：参数校验 → 重放 → 五项验证 → 失败原子回滚。",
+              body: "倒角、抽壳、阵列、镜像、扫掠与草图拉伸/旋转遵循同一流水线：参数校验 → 重放 → 五项验证 → 失败原子回滚。",
             },
             {
               tag: "工程格式",
-              title: "工程格式 v3",
-              body: "命名特征、显式单位与版本迁移。现有 v1 / v2 工程继续可加载，并在保存时自动升级。",
+              title: "工程格式 v5",
+              body: "命名特征、版本迁移、命名参数表达式、特征参数绑定（21 项静态参数与 constraint_<index>_value 约束尺寸）与草图拉伸/旋转/放样/路径扫掠特征。现有 v1 / v2 / v3 / v4 工程继续可加载，并在保存时自动升级。",
             },
           ],
         },
@@ -333,16 +334,16 @@ const content: DesignDocumentContent = {
           kind: "table",
           headers: ["模块", "实现内容"],
           rows: [
-            ["harness-cad", "Feature 与 CadDocument：稳定 FeatureId/名称、楔形/倒角/抽壳/阵列/镜像/扫掠、query 测量与拓扑/剖切 API、工程 v3。"],
+            ["harness-cad", "Feature 与 CadDocument：稳定 FeatureId/名称、楔形/倒角/抽壳/阵列/镜像/扫掠、草图约束求解、草图拉伸/旋转/放样/路径扫掠（约束、轮廓校验、内孔与组合）、表达式求值与参数依赖图（环路检测）、特征参数绑定（21 项静态参数与 constraint_<index>_value 约束尺寸）与原子重放、query 测量与拓扑/剖切 API、工程 v5。"],
             [
               "harness-agent",
-              "Ask/Plan/Build/Inspect 工作模式、计划确认、CP-nn 检查点与回退、统一结果信封、上下文组装器、结构化 hints 与有限自纠错、会话持久化。",
+              "Ask/Plan/Build/Inspect 工作模式、计划确认、CP-nn 检查点与回退、统一结果信封、上下文组装器（含实时参数与绑定）、结构化 hints 与有限自纠错、会话持久化、参数工具与草图约束/拉伸/旋转/放样/路径扫掠工具（40 个内置工具）。",
             ],
             ["harness-ai", "视觉消息内容块（ChatMessage::UserImage）、提供方配置档案与 DeepSeek 流式适配。"],
             ["harness-viz", "视口截图（离屏 PNG）、标准视图预设，以及选中实体回写到工作区状态。"],
-            ["harness-eval", "58 个场景（含会话归档、检查点恢复回滚、搜索索引与备份、备份列表校验/恢复/回滚/删除生命周期、外部 MCP stdio 工具/拒绝/错误恢复）、基线 JSON、漂移报告、插件与恢复路径覆盖。"],
-            ["apps/desktop", "检查点/模式/计划确认/视图/截图命令，检查点与会话落盘；保持平台抽象层。"],
-            ["web", "精密蓝图令牌、标题栏帮助弹窗、模式切换、计划确认、计划轨、验证印章、检查点芯片与回退、设计蓝图内容。"],
+            ["harness-eval", "97 个场景（含草图约束求解/编辑/绑定/守卫/恢复、相切约束、放样/放样编辑/带孔放样/放样恢复、路径扫掠/折线路径编辑/路径扫掠约束绑定、约束与放样工程往返、参数表达式重放、环路与绑定保护、参数绑定故障恢复、v5 工程往返、向量分量/整数/旋转轴绑定与非法值回滚、草图拉伸/旋转首特征/编辑/融合/多内孔/内孔编辑与清空/切除/求交/内孔恢复/带孔旋转/恢复/工程往返/参数绑定、会话归档、检查点恢复回滚、搜索索引与备份、备份列表校验/恢复/回滚/删除生命周期、外部 MCP stdio 工具/拒绝/错误恢复）、基线 JSON、漂移报告、插件与恢复路径覆盖。"],
+            ["apps/desktop", "检查点/模式/计划确认/视图/截图与文档参数/绑定命令，检查点与会话落盘；保持平台抽象层。"],
+            ["web", "精密蓝图令牌、标题栏帮助弹窗、模式切换、计划确认、计划轨、验证印章、检查点芯片与回退、设计蓝图内容，以及参数面板中的文档参数与绑定编辑器。"],
             [
               "新增模块",
               "harness-plugin（Schema 驱动工具与插件注册、MCP manifest 转换、外部 MCP stdio 客户端 initialize/tools/list/tools/call 与审批清理）；查询能力内聚于 harness-cad::query，会话持久化位于 harness-agent::persistence。",
@@ -366,7 +367,7 @@ const content: DesignDocumentContent = {
         {
           kind: "figure",
           figure: "roadmap",
-          caption: "阶段顺序：R1–R4 均已实现并通过构建与 58 场景评测验证。",
+          caption: "阶段顺序：R1–R4 均已实现并通过构建与 97 场景评测验证。",
         },
         {
           kind: "steps",
@@ -387,13 +388,13 @@ const content: DesignDocumentContent = {
               index: "R3",
               tag: "已实现",
               title: "参数化特征扩展",
-              body: "稳定特征 ID 与命名特征、楔形、倒角、抽壳、阵列、镜像、扫掠、测量/拓扑/剖切查询、7 个标准视图预设、工程格式 v3 兼容迁移；每个新特征均有编辑重放、故障恢复与验证覆盖。",
+              body: "稳定特征 ID 与命名特征、楔形、倒角、抽壳、阵列、镜像、扫掠、草图拉伸/旋转、测量/拓扑/剖切查询、7 个标准视图预设、工程格式 v3/v4/v5 兼容迁移；每个新特征均有编辑重放、故障恢复与验证覆盖。",
             },
             {
               index: "R4",
               tag: "已实现",
               title: "生态与信任扩展",
-              body: "会话、消息、时间线、工作区、CP-nn 检查点与归档统一持久化到 SQLite 会话数据库（sandbox/sessions/sessions.db），自动迁移旧版 JSON 文件并支持 schema v2 升级；独立检查点元数据索引与 FTS5 会话全文搜索，支持通过 VACUUM INTO 在线备份到 sandbox/exports，并在历史弹窗列出备份的有效性与计数，支持恢复前自动写入 session-pre-restore 安全备份、在线替换会话数据库并同步刷新会话/工作区/视口以及删除备份；viewport.capture 离屏截图与多模态上下文注入、Schema 驱动插件 SDK（sandbox/plugins）、外部 MCP stdio 客户端（confirm 审批、进程清理）与 58 场景评测及标准化漂移报告。",
+              body: "会话、消息、时间线、工作区、CP-nn 检查点与归档统一持久化到 SQLite 会话数据库（sandbox/sessions/sessions.db），自动迁移旧版 JSON 文件并支持 schema v2 升级；独立检查点元数据索引与 FTS5 会话全文搜索，支持通过 VACUUM INTO 在线备份到 sandbox/exports，并在历史弹窗列出备份的有效性与计数，支持恢复前自动写入 session-pre-restore 安全备份、在线替换会话数据库并同步刷新会话/工作区/视口以及删除备份；viewport.capture 离屏截图与多模态上下文注入、Schema 驱动插件 SDK（sandbox/plugins）、外部 MCP stdio 客户端（confirm 审批、进程清理）与 97 场景评测及标准化漂移报告；命名参数表达式、特征参数绑定（标量/向量分量/整数/旋转轴/约束尺寸）、草图约束求解与草图拉伸/旋转/放样/路径扫掠（含多内孔闭环与切除/求交）通过工程格式 v5 纳入同一流水线。",
             },
           ],
         },
@@ -401,7 +402,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "当前状态",
-          text: "R1–R4 已全部闭环：cargo check --workspace、前端构建与桌面 Release 构建通过；harness-eval 58/58 全部通过，baseline 匹配且漂移报告零差异。",
+          text: "R1–R4、参数表达式/绑定（标量/向量/整数/旋转轴/约束尺寸）、草图约束求解与草图拉伸/旋转/放样/路径扫掠（含多内孔与切除/求交）已全部闭环：cargo check --workspace、前端构建与桌面 Release 构建通过；harness-eval 97/97 全部通过，baseline 匹配且漂移报告零差异；内置工具总数 40。",
         },
       ],
     },
@@ -451,7 +452,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "实施状态",
-          text: "D1–D4 对应的 R1–R4 已全部实现并通过构建、Release 与 58 场景评测验证；后续演进不改变已验证的协作协议与验证门禁。",
+          text: "D1–D4 对应的 R1–R4、参数表达式/绑定（标量/向量/整数/旋转轴/约束尺寸）、草图约束求解与草图拉伸/旋转/放样/路径扫掠（含多内孔与切除/求交）已全部实现并通过构建、Release 与 97 场景评测验证；后续演进不改变已验证的协作协议与验证门禁。",
         },
       ],
     },
@@ -528,7 +529,7 @@ const content: DesignDocumentContent = {
         },
         {
           title: "设计意图与生态",
-          caption: "草图驱动拉伸与旋转、参数表达式、工具与插件 SDK、外部 MCP stdio 桥。",
+          caption: "参数表达式与特征绑定（标量/向量分量/整数/旋转轴/约束尺寸）、草图约束求解、草图驱动拉伸/旋转/放样/路径扫掠、工具与插件 SDK、外部 MCP stdio 桥；下一阶段：3D 编辑手柄、圆弧/圆约束与 NURBS 曲面。",
         },
       ],
     },

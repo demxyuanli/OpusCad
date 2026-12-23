@@ -20,6 +20,34 @@ pub(super) fn preload_box(executor: &mut HeadlessExecutor) -> Result<(), String>
     executor.build_cad(&spec).map(|_| ())
 }
 
+pub(super) fn preload_step_fixture(executor: &mut HeadlessExecutor) -> Result<(), String> {
+    let target = executor.sandbox_root().join("imports").join("fixture.step");
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/occ/ATU01038.step");
+    let usable = match std::fs::read(&fixture) {
+        Ok(bytes) => {
+            bytes.len() > 1024
+                && !bytes.starts_with(b"version https://git-lfs.github.com/spec/v1")
+        }
+        Err(_) => false,
+    };
+    if usable {
+        std::fs::copy(&fixture, &target)
+            .map_err(|err| format!("failed to stage STEP fixture: {err}"))?;
+        return Ok(());
+    }
+    let spec = CadSpec::for_kind(CadKind::Box);
+    let build = harness_cad::build(&spec)?;
+    harness_cad::export_shape(
+        &build.shape,
+        harness_cad::ExportFormat::Step,
+        &target,
+        0.05,
+        "external",
+    )
+    .map(|_| ())
+}
+
 pub(super) fn recovery(first: RecoveryStep, retry: RecoveryStep) -> ScenarioProvider {
     ScenarioProvider::Recovery(RecoveryPlan { first, retry })
 }

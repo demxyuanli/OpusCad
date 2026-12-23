@@ -4,7 +4,7 @@ use harness_cad::DocumentHistory;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::document::{DocumentWorkspace, SharedDocumentState};
+use crate::document::{DocumentState, DocumentWorkspace, SharedDocumentState};
 use crate::sandbox;
 use crate::viewport_commands::present_restored;
 use crate::ViewportState;
@@ -63,6 +63,100 @@ pub fn edit_document_feature(
         history: documents.history()?,
         workspace: documents.workspace()?,
     })
+}
+
+#[derive(Debug, Serialize)]
+pub struct ParameterUpdateResponse {
+    shape: String,
+    volume: f64,
+    surface_area: f64,
+    verification: harness_cad::VerificationReport,
+    history: DocumentHistory,
+    workspace: DocumentWorkspace,
+}
+
+fn finish_parameter_change(
+    state: &ViewportState,
+    documents: &DocumentState,
+    document: harness_cad::CadDocument,
+) -> Result<ParameterUpdateResponse, String> {
+    let build = document.to_build()?;
+    if !build.verification.passed {
+        return Err(format!(
+            "geometry verification failed: {}",
+            build.verification.summary()
+        ));
+    }
+    present_restored(state, &build)?;
+    documents.commit(document)?;
+    Ok(ParameterUpdateResponse {
+        shape: build.label,
+        volume: build.volume,
+        surface_area: build.surface_area,
+        verification: build.verification,
+        history: documents.history()?,
+        workspace: documents.workspace()?,
+    })
+}
+
+#[tauri::command]
+pub fn set_document_parameter(
+    state: State<'_, ViewportState>,
+    documents: State<'_, SharedDocumentState>,
+    name: String,
+    expression: String,
+) -> Result<ParameterUpdateResponse, String> {
+    let mut next = documents
+        .current()?
+        .ok_or_else(|| "no active CAD model; build or import a shape first".to_string())?;
+    next.set_parameter(&name, &expression)?;
+    finish_parameter_change(&state, documents.as_ref(), next)
+}
+
+#[tauri::command]
+pub fn remove_document_parameter(
+    state: State<'_, ViewportState>,
+    documents: State<'_, SharedDocumentState>,
+    name: String,
+) -> Result<ParameterUpdateResponse, String> {
+    let mut next = documents
+        .current()?
+        .ok_or_else(|| "no active CAD model; build or import a shape first".to_string())?;
+    next.remove_parameter(&name)?;
+    finish_parameter_change(&state, documents.as_ref(), next)
+}
+
+#[tauri::command]
+pub fn bind_document_feature_parameter(
+    state: State<'_, ViewportState>,
+    documents: State<'_, SharedDocumentState>,
+    index: usize,
+    parameter: String,
+    expression: String,
+) -> Result<ParameterUpdateResponse, String> {
+    let mut next = documents
+        .current()?
+        .ok_or_else(|| "no active CAD model; build or import a shape first".to_string())?;
+    next.bind_feature_parameter(
+        &harness_cad::FeatureTarget::Index(index),
+        &parameter,
+        &expression,
+    )?;
+    finish_parameter_change(&state, documents.as_ref(), next)
+}
+
+#[tauri::command]
+pub fn unbind_document_feature_parameter(
+    state: State<'_, ViewportState>,
+    documents: State<'_, SharedDocumentState>,
+    index: usize,
+    parameter: String,
+) -> Result<ParameterUpdateResponse, String> {
+    let mut next = documents
+        .current()?
+        .ok_or_else(|| "no active CAD model; build or import a shape first".to_string())?;
+    next.unbind_feature_parameter(&harness_cad::FeatureTarget::Index(index), &parameter)?;
+    finish_parameter_change(&state, documents.as_ref(), next)
 }
 
 #[tauri::command]

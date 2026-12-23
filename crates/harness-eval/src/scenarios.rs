@@ -8,9 +8,12 @@ use serde_json::json;
 use crate::executor::{ApprovalPolicy, FaultSpec, FaultTarget, HeadlessExecutor};
 use crate::provider::{RecoveryPlan, RecoveryStep, ScenarioProvider};
 use crate::report::{round3, BenchmarkReport, ScenarioResult};
+use crate::advanced_sketch_scenarios::advanced_sketch_scenarios;
 use crate::mcp_scenarios::mcp_scenarios;
+use crate::parameter_scenarios::parameter_scenarios;
 use crate::scenarios_ext::extended_scenarios;
 use crate::session_archive::session_archive_scenarios;
+use crate::sketch_scenarios::sketch_scenarios;
 use crate::verification::{
     verify_boolean_cut, verify_denied_export_blocked, verify_export_step_roundtrip,
     verify_failed_edit_rollback, verify_failed_fillet_edit_rollback, verify_feature_edit_replay,
@@ -405,7 +408,7 @@ pub fn all_scenarios() -> Vec<Scenario> {
         },
         Scenario {
             id: "legacy_project_v1_migration",
-            title: "Load a version 1 project and save it back with the version 3 schema",
+            title: "Load a version 1 project and save it back with the version 4 schema",
             prompts: vec!["Load project legacy", "Save project as upgraded"],
             provider: ScenarioProvider::Local,
             approval: ApprovalPolicy::ApproveAll,
@@ -528,6 +531,9 @@ pub fn all_scenarios() -> Vec<Scenario> {
         },
     ];
     scenarios.extend(extended_scenarios());
+    scenarios.extend(parameter_scenarios());
+    scenarios.extend(sketch_scenarios());
+    scenarios.extend(advanced_sketch_scenarios());
     scenarios.extend(session_archive_scenarios());
     scenarios.extend(mcp_scenarios());
     scenarios

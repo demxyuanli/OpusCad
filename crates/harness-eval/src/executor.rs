@@ -214,13 +214,18 @@ impl HeadlessExecutor {
     }
 
     pub fn history_snapshot(&self) -> DocumentHistory {
+        let document = self.current.as_ref();
         DocumentHistory {
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
-            features: self
-                .current
-                .as_ref()
+            features: document
                 .map(|document| document.history_entries())
+                .unwrap_or_default(),
+            parameters: document
+                .map(|document| document.parameter_infos())
+                .unwrap_or_default(),
+            bindings: document
+                .map(|document| document.bindings().to_vec())
                 .unwrap_or_default(),
         }
     }

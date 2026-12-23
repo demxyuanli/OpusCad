@@ -18,7 +18,7 @@ const content: DesignDocumentContent = {
   alternativesLabel: "Alternatives",
   footerTitle: "Next horizon",
   footerText:
-    "D1–D4 are confirmed and R1–R4 are implemented and verified by cargo check, the frontend build, the release build, and the 58-scenario eval baseline. Future work can add direct 3D edit handles, sketch constraints, and parameter expressions.",
+    "D1–D4 are confirmed; R1–R4 plus named parameter expressions, feature bindings (scalar/vector/integer/axis/constraint dimensions), sketch-driven extrude/revolve/loft/path_sweep, sketch constraint solving, and multi-wire holes/cut/common booleans are implemented and verified by cargo check, the frontend build, the release build, and the 97-scenario eval baseline. Future work can add direct 3D edit handles, arc/circle constraints, and NURBS surface modeling.",
   topLabel: "Back to top",
   sections: [
     {
@@ -97,7 +97,7 @@ const content: DesignDocumentContent = {
             "Target workspace anatomy. A ? help icon sits in the titlebar before the window controls; clicking it opens Help as a dialog, showing this design document as the Design blueprint topic without taking dock or viewport space.",
           legend: [
             "Navigation rail: sessions, starters, kernel primitives, scenes, provider and settings; collapses to reclaim canvas.",
-            "Agent task stream: plan rail, tool cards with verification seals, checkpoint markers, and a fixed approval inbox above the composer.",
+            "Agent task stream: one rail per turn with flat rows, tool rows carrying the verification result inline, checkpoint dividers, and a fixed approval inbox above the composer.",
             "Native viewport: the primary canvas; document tabs, standard views, display modes, and undo/redo sit on its edge.",
             "Right dock: Inspector, Parameters, Workspace, Evaluation, Runtime; the ? icon in the titlebar opens the Help dialog with Quick start, Tool reference, and Design blueprint.",
           ],
@@ -114,7 +114,7 @@ const content: DesignDocumentContent = {
             {
               tag: "PRINCIPLE",
               title: "Evidence in flow",
-              body: "Tool cards carry the verification seal, volume, bounding box, and duration inline. Users do not hunt through another panel to learn whether a step worked.",
+              body: "Tool rows carry the verification result, volume, bounding box, and duration inline, and collapse to one summary line until expanded. Users do not hunt through another panel to learn whether a step worked.",
             },
             {
               tag: "PRINCIPLE",
@@ -140,8 +140,8 @@ const content: DesignDocumentContent = {
             ],
             [
               "Agent stream",
-              "Conversation, plan, tool cards, approvals",
-              "Work-mode selector, plan confirmation and rail, checkpoint chips and rewind, verification seals, structured hints",
+              "Conversation, plan, tool rows, approvals",
+              "Work-mode selector, plan confirmation and steps, checkpoint dividers and rewind, inline verification results, structured hints",
             ],
             [
               "Viewport",
@@ -245,7 +245,7 @@ const content: DesignDocumentContent = {
       blocks: [
         {
           kind: "lead",
-          text: "Primitives, booleans, transforms, and fillets prove the verification-first pipeline. R3 adds wedge, chamfer, shell, pattern, mirror, and sweep on real dogs kernels, introduces stable FeatureId/name identity and query tools, and upgrades the project format to v3 (compatible with v1/v2); every feature follows validate parameters, replay, five-gate verification, and atomic rollback on failure.",
+          text: "Primitives, booleans, transforms, and fillets prove the verification-first pipeline. R3 adds wedge, chamfer, shell, pattern, mirror, and sweep on real dogs kernels, introduces stable FeatureId/name identity and query tools, and upgrades the project format to v3; named parameter expressions (arithmetic, pi, math functions, dependency graph with cycle detection) and feature parameter bindings introduced project format v4; the latest step adds sketch-driven extrude and revolve, sketch constraint solving, loft, and path sweep via dogs planar prism/revolve and BRepOffsetAPI_ThruSections, with profile validation, constraints, inner holes, loft sections, path polylines, fusion into active models, editable plane/profile/constraints/holes/sections/path/height/axis/angle/ruled, angle_deg and constraint_<index>_value binding, and project format v5 (compatible with v1/v2/v3/v4); parameter bindings now also cover vector components (translate/rotate), integers (pattern count / sweep steps), and the revolve axis selector for 21 static bindable parameters plus dynamic constraint dimension bindings. Every feature follows validate parameters, replay, five-gate verification, and atomic rollback on failure.",
         },
         {
           kind: "figure",
@@ -267,10 +267,16 @@ const content: DesignDocumentContent = {
             [
               "Model",
               "Create and modify B-Rep features",
-              "geometry.chamfer, geometry.shell, geometry.build_wedge, geometry.pattern, geometry.mirror, geometry.sweep",
+              "geometry.chamfer, geometry.shell, geometry.build_wedge, geometry.pattern, geometry.mirror, geometry.sweep, geometry.extrude, geometry.revolve",
               "auto",
             ],
             ["Transform", "Move and orient solids", "geometry.transform", "auto"],
+            [
+              "Parameters",
+              "Named expressions and feature bindings (scalar/vector/integer/axis)",
+              "parameter.set, parameter.list, parameter.delete, feature.bind, feature.unbind (list allowed in read-only modes)",
+              "auto",
+            ],
             [
               "View",
               "Control what the user sees",
@@ -286,10 +292,10 @@ const content: DesignDocumentContent = {
             [
               "IO",
               "Files and projects",
-              "file.import, file.export, project.save, project.load (project v3 compatible with v1/v2)",
+              "file.import, file.export, project.save, project.load (project v5 with sketch features, parameters, and bindings; compatible with v1/v2/v3/v4)",
               "confirm",
             ],
-            ["Eval", "Benchmarks and reports", "harness-eval with 58 scenarios, baseline comparison, and drift report; plugin and external MCP stdio tools are schema-registered", "auto / manifest / MCP confirm"],
+            ["Eval", "Benchmarks and reports", "harness-eval with 97 scenarios (including sketch constraints, loft, and path sweep), baseline comparison, and drift report; plugin and external MCP stdio tools are schema-registered", "auto / manifest / MCP confirm"],
           ],
         },
         {
@@ -304,12 +310,12 @@ const content: DesignDocumentContent = {
             {
               tag: "KERNEL",
               title: "More feature kinds",
-              body: "Chamfer, shell, pattern, mirror, and sweep follow one pipeline: validate parameters, replay, five-gate verify, atomic rollback on failure.",
+              body: "Chamfer, shell, pattern, mirror, sweep, extrude, and revolve follow one pipeline: validate parameters, replay, five-gate verify, atomic rollback on failure.",
             },
             {
               tag: "PROJECT",
-              title: "Project format v3",
-              body: "Named features, explicit units, and version migration. Existing v1 and v2 projects still load and upgrade on save.",
+              title: "Project format v5",
+              body: "Named features, version migration, named parameter expressions, feature parameter bindings (21 static parameters plus constraint_<index>_value constraint dimensions), and sketch extrude/revolve/loft/path sweep features. Existing v1, v2, v3, and v4 projects still load and upgrade on save.",
             },
           ],
         },
@@ -383,11 +389,11 @@ const content: DesignDocumentContent = {
           rows: [
             [
               "harness-cad",
-              "Feature and CadDocument with stable FeatureId/names, wedge/chamfer/shell/pattern/mirror/sweep, query measurement and topology/section APIs, project v3.",
+              "Feature and CadDocument with stable FeatureId/names, wedge/chamfer/shell/pattern/mirror/sweep, sketch constraint solving, sketch extrude/revolve/loft/path sweep with constraints, profile validation, holes, sections, paths, and fusion, expression evaluator and parameter dependency graph with cycle detection, feature parameter bindings (21 static parameters plus constraint_<index>_value constraint dimensions) with atomic replay, query measurement and topology/section APIs, project v5.",
             ],
             [
               "harness-agent",
-              "Ask/Plan/Build/Inspect work modes, plan confirmation, CP-nn checkpoints and rewind, unified result envelope, context assembler, structured hints with bounded self-correction, session persistence.",
+              "Ask/Plan/Build/Inspect work modes, plan confirmation, CP-nn checkpoints and rewind, unified result envelope, context assembler (including live parameters and bindings), structured hints with bounded self-correction, session persistence, parameter tools and sketch constraint/extrude/revolve/loft/path_sweep tools (40 built-in tools).",
             ],
             [
               "harness-ai",
@@ -399,15 +405,15 @@ const content: DesignDocumentContent = {
             ],
             [
               "harness-eval",
-              "58 scenarios (including session archive, checkpoint restore rollback, search index + backup, backup restore lifecycle, and MCP stdio tools/denial/error recovery), baseline JSON, drift report, plugin tooling, and recovery-path coverage.",
+              "97 scenarios (including sketch constraint solving/editing/binding/guard/recovery, tangent constraints, loft/loft edit/loft holes/loft recovery, path sweep/bent path edit/path sweep constraint binding, constraint and loft project roundtrip, parameter expression replay, cycle and binding guards, parameter bind recovery, v5 project roundtrip, vector component bindings with vector edit guards, integer pattern count binding with fractional rejection, revolve axis selector binding with invalid/off-plane rollback, sweep steps integer binding recovery, sketch extrude/revolve base, edit, fuse, multi-wire holes, hole editing/clearing, cut/common booleans, hole recovery, revolve with hole, recovery, project roundtrip, and parameter binding, session archive, checkpoint restore rollback, search index + backup, backup restore lifecycle, and MCP stdio tools/denial/error recovery), baseline JSON, drift report, plugin tooling, and recovery-path coverage.",
             ],
             [
               "apps/desktop",
-              "Commands for checkpoints, modes, plan confirmation, views, and capture; session and checkpoint persistence on disk; platform abstraction preserved.",
+              "Commands for checkpoints, modes, plan confirmation, views, capture, and document parameters/bindings; session and checkpoint persistence on disk; platform abstraction preserved.",
             ],
             [
               "web",
-              "Precision Blueprint tokens, titlebar help dialog, mode selector, plan confirmation, plan rail, verification seals, checkpoint chips and rewind, in-app design blueprint.",
+              "Precision Blueprint tokens, titlebar help dialog, mode selector, plan confirmation, plan rail, verification seals, checkpoint chips and rewind, in-app design blueprint, and document parameter/binding editors in the Parameters dock.",
             ],
             [
               "New modules",
@@ -433,7 +439,7 @@ const content: DesignDocumentContent = {
           kind: "figure",
           figure: "roadmap",
           caption:
-            "Phase sequence. R1–R4 are all implemented and verified by the builds and the 58-scenario eval baseline.",
+            "Phase sequence. R1–R4 are all implemented and verified by the builds and the 97-scenario eval baseline.",
         },
         {
           kind: "steps",
@@ -454,13 +460,13 @@ const content: DesignDocumentContent = {
               index: "R3",
               tag: "Implemented",
               title: "Parametric feature expansion",
-              body: "Stable feature ids and names, wedge, chamfer, shell, pattern, mirror, sweep, measurement/topology/section queries, 7 standard view presets, and project v3 with v1/v2 migration; every new feature has edit replay, recovery, and verification coverage.",
+              body: "Stable feature ids and names, wedge, chamfer, shell, pattern, mirror, sweep, sketch extrude/revolve, measurement/topology/section queries, 7 standard view presets, and project v3/v4/v5 migrations; every new feature has edit replay, recovery, and verification coverage.",
             },
             {
               index: "R4",
               tag: "Implemented",
               title: "Ecosystem and trust",
-              body: "Sessions, messages, timelines, workspaces, CP-nn checkpoints, and archives persisted in a SQLite session database (sandbox/sessions/sessions.db) with automatic legacy JSON migration, schema v2 upgrades, relational checkpoint metadata index, FTS5 session search, and online VACUUM INTO backup to sandbox/exports with validated backup listing, pre-restore safety copies, restore with in-app state and viewport reload, and backup deletion; viewport.capture offscreen PNG with multimodal context injection, schema-driven plugin SDK (sandbox/plugins), external MCP stdio client (confirm approval and process cleanup), and a 58-scenario eval baseline with a structured drift report.",
+              body: "Sessions, messages, timelines, workspaces, CP-nn checkpoints, and archives persisted in a SQLite session database (sandbox/sessions/sessions.db) with automatic legacy JSON migration, schema v2 upgrades, relational checkpoint metadata index, FTS5 session search, and online VACUUM INTO backup to sandbox/exports with validated backup listing, pre-restore safety copies, restore with in-app state and viewport reload, and backup deletion; viewport.capture offscreen PNG with multimodal context injection, schema-driven plugin SDK (sandbox/plugins), external MCP stdio client (confirm approval and process cleanup), and a 97-scenario eval baseline with a structured drift report. Named parameter expressions, feature parameter bindings (scalar/vector/integer/axis/constraint dimensions), sketch constraint solving, and sketch extrude/revolve/loft/path_sweep with multi-wire holes and cut/common operations extend the same pipeline with project format v5.",
             },
           ],
         },
@@ -468,7 +474,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "Current status",
-          text: "R1–R4 are complete: cargo check --workspace, the frontend build, and the desktop release build pass; harness-eval is 58/58 with baseline match and zero drift.",
+          text: "R1–R4, parameter expressions/bindings (scalar/vector/integer/axis/constraint dimensions), sketch constraint solving, and sketch extrude/revolve/loft/path_sweep with multi-wire holes and cut/common operations are complete: cargo check --workspace, the frontend build, and the desktop release build pass; harness-eval is 97/97 with baseline match and zero drift; 40 built-in tools are registered.",
         },
       ],
     },
@@ -520,7 +526,7 @@ const content: DesignDocumentContent = {
           kind: "callout",
           tone: "accent",
           title: "Implementation status",
-          text: "R1–R4 corresponding to D1–D4 are implemented and verified by the builds, the release build, and the 58-scenario eval baseline; future work preserves the verified collaboration protocol and verification gates.",
+          text: "R1–R4 corresponding to D1–D4 plus named parameter expressions, feature bindings (scalar/vector/integer/axis/constraint dimensions), sketch constraint solving, and sketch extrude/revolve/loft/path_sweep with multi-wire holes and cut/common operations are implemented and verified by the builds, the release build, and the 97-scenario eval baseline; future work preserves the verified collaboration protocol and verification gates.",
         },
       ],
     },
@@ -603,7 +609,7 @@ const content: DesignDocumentContent = {
         },
         {
           title: "Intent and ecosystem",
-          caption: "Sketch-driven extrude and revolve, parameter expressions, tool and plugin SDK, external MCP stdio bridge.",
+          caption: "Parameter expressions and feature bindings (scalar/vector/integer/axis/constraint dimensions), sketch constraint solving, sketch-driven extrude/revolve/loft/path sweep, tool and plugin SDK, external MCP stdio bridge; next horizon: direct 3D edit handles, arc/circle constraints, and NURBS surfaces.",
         },
       ],
     },

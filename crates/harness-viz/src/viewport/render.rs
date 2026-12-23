@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use harness_cad::CadBuild;
+use rc3d_core::geometry_spec::GeometrySpecResponseDocument;
 use rc3d_core::DisplayMode;
 use rc3d_engine_api::{Engine, EventRouteOpts};
 use winit::application::ApplicationHandler;
@@ -16,7 +17,8 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
-use crate::cad::{self, CadStatus};
+use crate::cad::{self, CadSceneTarget, CadStatus};
+use crate::cad_refine::CadRefinementWorker;
 use crate::display::display_mode_name;
 use crate::platform;
 use crate::scenes::{self, SceneId};
@@ -36,6 +38,7 @@ pub(super) enum UserEvent {
         height: u32,
         reply: Sender<Result<CaptureFrame, String>>,
     },
+    RefinementResponse(GeometrySpecResponseDocument),
     Shutdown,
 }
 
@@ -130,7 +133,8 @@ fn run_render_loop(
     }
     drop(proxy_tx);
 
-    let mut app = ViewportApp::new(parent_hwnd, Arc::clone(&shared));
+    let worker_proxy = Arc::new(event_loop.create_proxy());
+    let mut app = ViewportApp::new(parent_hwnd, Arc::clone(&shared), worker_proxy);
     if let Err(err) = event_loop.run_app(&mut app) {
         set_error(&shared, format!("viewport event loop exited with error: {err}"));
     }
@@ -139,10 +143,14 @@ fn run_render_loop(
 struct ViewportApp {
     parent_hwnd: isize,
     shared: Arc<SharedStatus>,
+    proxy: Arc<EventLoopProxy<UserEvent>>,
     window: Option<Window>,
     engine: Option<Engine>,
     scene: SceneId,
     cad_build: Option<Arc<CadBuild>>,
+    cad_refiner: Option<CadRefinementWorker>,
+    refine_redraws: u32,
+    refine_settle_frames: u32,
     pending_rect: Option<PendingRect>,
     pending_view: Option<String>,
     display_mode: DisplayMode,
@@ -151,19 +159,79 @@ struct ViewportApp {
 }
 
 impl ViewportApp {
-    fn new(parent_hwnd: isize, shared: Arc<SharedStatus>) -> Self {
+    fn new(
+        parent_hwnd: isize,
+        shared: Arc<SharedStatus>,
+        proxy: Arc<EventLoopProxy<UserEvent>>,
+    ) -> Self {
         Self {
             parent_hwnd,
             shared,
+            proxy,
             window: None,
             engine: None,
             scene: SceneId::PbrShowcase,
             cad_build: None,
+            cad_refiner: None,
+            refine_redraws: 0,
+            refine_settle_frames: 2,
             pending_rect: None,
             pending_view: None,
             display_mode: DisplayMode::ShadedWithEdges,
             panic_streak: 0,
             dirty: true,
+        }
+    }
+
+    fn stop_cad_refinement(&mut self) {
+        self.cad_refiner = None;
+        self.refine_redraws = 0;
+    }
+
+    fn schedule_refinement_redraws(&mut self) {
+        if self.cad_refiner.is_some() {
+            let frames = self.refine_settle_frames.saturating_add(2).max(2);
+            self.refine_redraws = self.refine_redraws.max(frames);
+        }
+    }
+
+    fn start_cad_refinement(&mut self, target: CadSceneTarget) {
+        self.cad_refiner = None;
+        let proxy = Arc::clone(&self.proxy);
+        let worker = match CadRefinementWorker::spawn(target.base.clone(), move |response| {
+            let _ = proxy.send_event(UserEvent::RefinementResponse(response));
+        }) {
+            Ok(worker) => worker,
+            Err(err) => {
+                set_error(&self.shared, err);
+                return;
+            }
+        };
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let settle_frames = {
+            let runtime = engine.geometry_refinement_mut();
+            runtime.bind_async(target.node);
+            runtime.invalidate_views();
+            runtime.settle_frames()
+        };
+        self.refine_settle_frames = settle_frames;
+        self.cad_refiner = Some(worker);
+        self.schedule_refinement_redraws();
+    }
+
+    fn take_and_dispatch_requests(&mut self) {
+        let requests = self
+            .engine
+            .as_mut()
+            .map(|engine| engine.take_refinement_requests())
+            .unwrap_or_default();
+        if requests.is_empty() {
+            return;
+        }
+        if let Some(worker) = self.cad_refiner.as_ref() {
+            worker.dispatch(requests);
         }
     }
 
@@ -257,6 +325,7 @@ impl ViewportApp {
     fn reset_scene_fallback(&mut self) {
         self.scene = SceneId::PbrShowcase;
         self.cad_build = None;
+        self.stop_cad_refinement();
         self.pending_view = None;
         if let Ok(mut slot) = self.shared.cad.lock() {
             *slot = CadStatus::default();
@@ -285,13 +354,15 @@ impl ViewportApp {
             set_string(&pick_shared.selection, &text);
         }));
 
-        if let Some(build) = self.cad_build.as_ref() {
-            cad::apply_cad_scene(&mut engine, build);
+        let cad_target = if let Some(build) = self.cad_build.as_ref() {
+            let target = cad::apply_cad_scene(&mut engine, build);
             sync_cad_status(&self.shared, build);
+            Some(target)
         } else {
             scenes::apply_scene(&mut engine, self.scene);
             sync_scene_status(&self.shared, self.scene, &engine);
-        }
+            None
+        };
 
         if let Some(view) = self.pending_view.take() {
             let result = if let Some(build) = self.cad_build.as_ref() {
@@ -308,6 +379,10 @@ impl ViewportApp {
         }
 
         self.engine = Some(engine);
+        self.stop_cad_refinement();
+        if let Some(target) = cad_target {
+            self.start_cad_refinement(target);
+        }
         self.dirty = true;
         self.shared.running.store(true, Ordering::Relaxed);
         Ok(())
@@ -323,7 +398,13 @@ impl ViewportApp {
         self.shared
             .triangles
             .store(stats.visible_triangles, Ordering::Relaxed);
-        self.dirty = false;
+        self.take_and_dispatch_requests();
+        if self.refine_redraws > 0 {
+            self.refine_redraws -= 1;
+            self.dirty = true;
+        } else {
+            self.dirty = false;
+        }
     }
 
     fn recover_after_panic(&mut self, payload: &(dyn std::any::Any + Send)) {
@@ -332,6 +413,7 @@ impl ViewportApp {
             &self.shared,
             format!("viewport operation panicked: {}", panic_message(payload)),
         );
+        self.stop_cad_refinement();
         self.engine = None;
         self.dirty = true;
         if let Some(window) = self.window.as_ref() {
@@ -344,13 +426,18 @@ impl ViewportApp {
             WindowEvent::CloseRequested => {}
             WindowEvent::RedrawRequested => self.render_frame(),
             WindowEvent::Resized(size) => {
+                let mut resized = false;
                 if let Some(engine) = self.engine.as_mut() {
                     if size.width > 0 && size.height > 0 {
                         engine.resize(size.width, size.height);
                         self.shared.width.store(size.width, Ordering::Relaxed);
                         self.shared.height.store(size.height, Ordering::Relaxed);
                         self.dirty = true;
+                        resized = true;
                     }
+                }
+                if resized {
+                    self.schedule_refinement_redraws();
                 }
                 if let Some(window) = self.window.as_ref() {
                     window.request_redraw();
@@ -369,11 +456,16 @@ impl ViewportApp {
                     set_string(&self.shared.selection, "");
                 }
                 let mut needs_redraw = false;
+                let mut camera_changed = false;
                 if let Some(engine) = self.engine.as_mut() {
                     let routed = engine.handle_window_event(&other, EventRouteOpts::default());
                     if routed.redraw || routed.camera_changed || routed.scene_consumed {
                         needs_redraw = true;
                     }
+                    camera_changed = routed.camera_changed;
+                }
+                if camera_changed {
+                    self.schedule_refinement_redraws();
                 }
                 if needs_redraw {
                     if let Some(window) = self.window.as_ref() {
@@ -396,6 +488,7 @@ impl ViewportApp {
             UserEvent::SetScene(scene) => {
                 self.scene = scene;
                 self.cad_build = None;
+                self.stop_cad_refinement();
                 self.pending_view = None;
                 set_string(&self.shared.selection, "");
                 if let Ok(mut slot) = self.shared.cad.lock() {
@@ -417,11 +510,13 @@ impl ViewportApp {
             }
             UserEvent::SetCadBuild(build) => {
                 self.cad_build = Some(Arc::clone(&build));
+                self.stop_cad_refinement();
                 self.pending_view = None;
                 set_string(&self.shared.selection, "");
+                let mut target = None;
                 let mut redraw = false;
                 if let Some(engine) = self.engine.as_mut() {
-                    cad::apply_cad_scene(engine, &build);
+                    target = Some(cad::apply_cad_scene(engine, &build));
                     sync_cad_status(&self.shared, &build);
                     redraw = true;
                 } else if let Ok(mut slot) = self.shared.cad.lock() {
@@ -429,6 +524,9 @@ impl ViewportApp {
                         &build.spec,
                         "viewport engine is not ready".to_string(),
                     );
+                }
+                if let Some(target) = target {
+                    self.start_cad_refinement(target);
                 }
                 if redraw {
                     self.dirty = true;
@@ -439,6 +537,7 @@ impl ViewportApp {
             }
             UserEvent::ClearCad => {
                 self.cad_build = None;
+                self.stop_cad_refinement();
                 self.pending_view = None;
                 set_string(&self.shared.selection, "");
                 if let Ok(mut slot) = self.shared.cad.lock() {
@@ -484,9 +583,11 @@ impl ViewportApp {
                         window.request_redraw();
                     }
                 }
+                self.schedule_refinement_redraws();
             }
             UserEvent::StandardView(view) => {
                 self.pending_view = Some(view.clone());
+                let mut applied = false;
                 if let Some(engine) = self.engine.as_mut() {
                     let result = if let Some(build) = self.cad_build.as_ref() {
                         cad::set_standard_view(engine, build, &view)
@@ -504,7 +605,11 @@ impl ViewportApp {
                         if let Some(window) = self.window.as_ref() {
                             window.request_redraw();
                         }
+                        applied = true;
                     }
+                }
+                if applied {
+                    self.schedule_refinement_redraws();
                 }
             }
             UserEvent::Capture {
@@ -512,6 +617,19 @@ impl ViewportApp {
                 height,
                 reply,
             } => self.handle_capture(width, height, reply),
+            UserEvent::RefinementResponse(response) => {
+                let mut applied = false;
+                if let Some(engine) = self.engine.as_mut() {
+                    let outcome = engine.submit_refinement_response(response);
+                    applied = outcome.is_applied();
+                }
+                if applied {
+                    self.dirty = true;
+                    if let Some(window) = self.window.as_ref() {
+                        window.request_redraw();
+                    }
+                }
+            }
         }
     }
 }
@@ -566,6 +684,7 @@ impl ApplicationHandler<UserEvent> for ViewportApp {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.stop_cad_refinement();
         self.engine = None;
         self.window = None;
         self.shared.running.store(false, Ordering::Relaxed);

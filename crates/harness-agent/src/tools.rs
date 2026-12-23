@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use harness_cad::{
     BooleanOp, BooleanOperand, CadBuild, CadSpec, DocumentHistory, ExportFormat, FeatureEdit,
-    FeatureTarget, ImportFormat, MirrorPlane,
+    FeatureTarget, ImportFormat, LoftSection, MirrorPlane, Plane, RevolveAxis, SketchConstraint,
 };
 use harness_plugin::PluginRegistry;
 use serde_json::{json, Value};
@@ -15,6 +15,7 @@ use crate::tool_args::{
     parse_fillet_args, read_deflection, read_string, read_vec3, spec_from_args, tool_kind,
 };
 use crate::tool_geometry::execute_geometry_tool;
+use crate::tool_parameters::execute_parameter_tool;
 use crate::tool_query::execute_query_tool;
 
 pub use crate::tool_defs::{tool_definitions, tool_definitions_with_plugins, tool_step_label};
@@ -57,6 +58,34 @@ pub trait ToolExecutor {
         target: &FeatureTarget,
         edit: &FeatureEdit,
     ) -> Result<(usize, CadBuild), String>;
+    fn set_parameter(
+        &mut self,
+        _name: &str,
+        _expression: &str,
+    ) -> Result<(CadBuild, String), String> {
+        Err("document parameters are not supported by this executor".to_string())
+    }
+    fn remove_parameter(&mut self, _name: &str) -> Result<(CadBuild, String), String> {
+        Err("document parameters are not supported by this executor".to_string())
+    }
+    fn list_parameters(&self) -> Result<String, String> {
+        Err("document parameters are not supported by this executor".to_string())
+    }
+    fn bind_feature_parameter(
+        &mut self,
+        _target: &FeatureTarget,
+        _parameter: &str,
+        _expression: &str,
+    ) -> Result<(CadBuild, String), String> {
+        Err("feature parameter bindings are not supported by this executor".to_string())
+    }
+    fn unbind_feature_parameter(
+        &mut self,
+        _target: &FeatureTarget,
+        _parameter: &str,
+    ) -> Result<(CadBuild, String), String> {
+        Err("feature parameter bindings are not supported by this executor".to_string())
+    }
     fn save_project(&mut self, filename: &str) -> Result<String, String>;
     fn load_project(&mut self, filename: &str) -> Result<CadBuild, String>;
     fn request_approval(&mut self, request: &ApprovalRequest) -> Result<ApprovalDecision, String>;
@@ -70,6 +99,58 @@ pub trait ToolExecutor {
         _deflection: f64,
     ) -> Result<CadBuild, String> {
         Err("wedge construction is not supported by this executor".to_string())
+    }
+
+    fn extrude(
+        &mut self,
+        _plane: Plane,
+        _profile: Vec<[f64; 2]>,
+        _holes: Vec<Vec<[f64; 2]>>,
+        _constraints: Vec<SketchConstraint>,
+        _operation: BooleanOp,
+        _height: f64,
+        _deflection: f64,
+    ) -> Result<CadBuild, String> {
+        Err("extrude is not supported by this executor".to_string())
+    }
+
+    fn revolve(
+        &mut self,
+        _plane: Plane,
+        _profile: Vec<[f64; 2]>,
+        _holes: Vec<Vec<[f64; 2]>>,
+        _constraints: Vec<SketchConstraint>,
+        _operation: BooleanOp,
+        _axis: RevolveAxis,
+        _angle_deg: f64,
+        _deflection: f64,
+    ) -> Result<CadBuild, String> {
+        Err("revolve is not supported by this executor".to_string())
+    }
+
+    fn loft(
+        &mut self,
+        _plane: Plane,
+        _sections: Vec<LoftSection>,
+        _operation: BooleanOp,
+        _ruled: bool,
+        _deflection: f64,
+    ) -> Result<CadBuild, String> {
+        Err("loft is not supported by this executor".to_string())
+    }
+
+    fn path_sweep(
+        &mut self,
+        _plane: Plane,
+        _profile: Vec<[f64; 2]>,
+        _holes: Vec<Vec<[f64; 2]>>,
+        _constraints: Vec<SketchConstraint>,
+        _path: Vec<[f64; 2]>,
+        _operation: BooleanOp,
+        _ruled: bool,
+        _deflection: f64,
+    ) -> Result<CadBuild, String> {
+        Err("path sweep is not supported by this executor".to_string())
     }
 
     fn chamfer(&mut self, _distance: f64, _edges: &[usize]) -> Result<CadBuild, String> {
@@ -181,6 +262,16 @@ pub fn normalize_tool_name(raw: &str) -> String {
             "geometry_build_plate_hole"
         }
         "build_wedge" | "make_wedge" | "create_wedge" => "geometry_build_wedge",
+        "extrude" | "make_extrude" | "create_extrude" | "geometry_extrusion" => {
+            "geometry_extrude"
+        }
+        "revolve" | "make_revolve" | "create_revolve" | "geometry_revolution" => {
+            "geometry_revolve"
+        }
+        "loft" | "make_loft" | "create_loft" | "geometry_loft_sections" => "geometry_loft",
+        "path_sweep" | "sweep_path" | "sweep_along_path" | "geometry_sweep_along_path" => {
+            "geometry_path_sweep"
+        }
         "set_display_mode" | "display_mode" => "viewport_set_display_mode",
         "reset_camera" | "reset_view" | "fit_view" => "viewport_reset_camera",
         "load_example" | "load_scene" | "show_example" => "viewport_load_example",
@@ -248,6 +339,9 @@ fn ok_output(output: String) -> ToolOutcome {
 
 pub fn execute_tool(canonical: &str, args: &Value, executor: &mut dyn ToolExecutor) -> ToolOutcome {
     if let Some(outcome) = execute_geometry_tool(canonical, args, executor) {
+        return outcome;
+    }
+    if let Some(outcome) = execute_parameter_tool(canonical, args, executor) {
         return outcome;
     }
     if let Some(outcome) = execute_query_tool(canonical, args, executor) {
@@ -360,5 +454,122 @@ pub fn execute_tool(canonical: &str, args: &Value, executor: &mut dyn ToolExecut
                 fail(format!("unknown tool: {other}"))
             }
         }
+    }
+}
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}
+
+/// Run one tool call, converting a panic into a failed outcome so a kernel or
+/// executor panic can never leave the timeline entry stuck in `running`.
+pub fn execute_tool_guarded(
+    canonical: &str,
+    args: &Value,
+    executor: &mut dyn ToolExecutor,
+) -> ToolOutcome {
+    let executed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        execute_tool(canonical, args, executor)
+    }));
+    match executed {
+        Ok(outcome) => outcome,
+        Err(payload) => ToolOutcome {
+            ok: false,
+            output: format!("tool execution panicked: {}", panic_text(payload.as_ref())),
+            image_data_url: None,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::{ApprovalDecision, ApprovalRequest};
+    use harness_cad::{
+        BooleanOp, BooleanOperand, CadBuild, CadSpec, DocumentHistory, ExportFormat, FeatureEdit,
+        FeatureTarget, ImportFormat,
+    };
+    use serde_json::json;
+
+    struct PanickingExecutor;
+
+    impl ToolExecutor for PanickingExecutor {
+        fn build_cad(&mut self, _spec: &CadSpec) -> Result<CadBuild, String> {
+            panic!("kernel exploded")
+        }
+        fn set_display_mode(&mut self, _mode: &str) -> Result<String, String> {
+            Ok(String::new())
+        }
+        fn reset_camera(&mut self) -> Result<String, String> {
+            Ok(String::new())
+        }
+        fn load_example(&mut self, _scene: &str) -> Result<String, String> {
+            Ok(String::new())
+        }
+        fn boolean(&mut self, _op: BooleanOp, _operand: &BooleanOperand) -> Result<CadBuild, String> {
+            Err("unused".to_string())
+        }
+        fn transform(&mut self, _t: [f64; 3], _r: [f64; 3]) -> Result<CadBuild, String> {
+            Err("unused".to_string())
+        }
+        fn fillet(&mut self, _radius: f64, _edges: &[usize]) -> Result<CadBuild, String> {
+            Err("unused".to_string())
+        }
+        fn export_file(
+            &mut self,
+            _format: ExportFormat,
+            _filename: &str,
+            _deflection: f64,
+        ) -> Result<String, String> {
+            Err("unused".to_string())
+        }
+        fn import_file(
+            &mut self,
+            _path: &str,
+            _format: Option<ImportFormat>,
+            _deflection: f64,
+        ) -> Result<CadBuild, String> {
+            Err("unused".to_string())
+        }
+        fn history(&self) -> Result<DocumentHistory, String> {
+            Ok(DocumentHistory::default())
+        }
+        fn undo(&mut self) -> Result<CadBuild, String> {
+            Err("unused".to_string())
+        }
+        fn redo(&mut self) -> Result<CadBuild, String> {
+            Err("unused".to_string())
+        }
+        fn edit_feature(
+            &mut self,
+            _target: &FeatureTarget,
+            _edit: &FeatureEdit,
+        ) -> Result<(usize, CadBuild), String> {
+            Err("unused".to_string())
+        }
+        fn save_project(&mut self, _filename: &str) -> Result<String, String> {
+            Err("unused".to_string())
+        }
+        fn load_project(&mut self, _filename: &str) -> Result<CadBuild, String> {
+            Err("unused".to_string())
+        }
+        fn request_approval(&mut self, _request: &ApprovalRequest) -> Result<ApprovalDecision, String> {
+            Ok(ApprovalDecision::Approved)
+        }
+    }
+
+    #[test]
+    fn panicking_tool_becomes_failed_outcome() {
+        let outcome = execute_tool_guarded("geometry_build_box", &json!({}), &mut PanickingExecutor);
+        assert!(!outcome.ok);
+        assert!(outcome.output.contains("panicked"));
+        assert!(outcome.output.contains("kernel exploded"));
+        assert!(outcome.image_data_url.is_none());
     }
 }

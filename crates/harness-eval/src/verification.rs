@@ -137,8 +137,8 @@ pub(crate) fn verify_legacy_project_v1_migration(
         .join("upgraded.3dxproj");
     let text = std::fs::read_to_string(&upgraded)
         .map_err(|err| format!("upgraded project was not saved: {err}"))?;
-    if !text.contains("\"version\": 3") {
-        return Err("upgraded project should be saved with version 3".to_string());
+    if !text.contains("\"version\": 5") {
+        return Err("upgraded project should be saved with version 5".to_string());
     }
     Ok(())
 }

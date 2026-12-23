@@ -2,9 +2,11 @@
 
 use super::{format_feature_id, CadDocument};
 use crate::feature::{
-    is_identity_transform, validate_chamfer, validate_fillet, validate_multi_transform,
-    validate_shell, BooleanOp, BooleanOperand, Feature, FeatureEdit, FeatureTarget,
-    HistoryFeature,
+    is_identity_transform, normalize_constrained_profile, normalize_loft_sections,
+    normalize_sketch_holes, normalize_sketch_path, validate_chamfer, validate_extrude,
+    validate_fillet, validate_multi_transform, validate_revolve, validate_shell, BooleanOp,
+    BooleanOperand, Feature, FeatureEdit, FeatureTarget, HistoryFeature, LoftSection, Plane,
+    RevolveAxis, SketchConstraint,
 };
 use crate::io::{ExportFormat, ExportInfo};
 use crate::model::build_from_shape;
@@ -116,6 +118,156 @@ impl CadDocument {
         self.replace_features(features)
     }
 
+    /// Append an extruded sketch profile fused into the active model.
+    pub fn apply_extrude(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        height: f64,
+    ) -> Result<(), String> {
+        self.apply_extrude_with(
+            plane,
+            profile,
+            Vec::new(),
+            Vec::new(),
+            BooleanOp::Fuse,
+            height,
+        )
+    }
+
+    /// Append an extruded sketch profile with optional constraints, holes, and a
+    /// fuse, cut, or common operation against the active model.
+    pub fn apply_extrude_with(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        operation: BooleanOp,
+        height: f64,
+    ) -> Result<(), String> {
+        let profile = normalize_constrained_profile(&profile, &constraints)?;
+        let holes = normalize_sketch_holes(&profile, &holes)?;
+        validate_extrude(height)?;
+        let mut features = self.features.clone();
+        features.push(Feature::Extrude {
+            plane,
+            profile,
+            holes,
+            constraints,
+            operation,
+            height,
+        });
+        self.replace_features(features)
+    }
+
+    /// Append a revolved sketch profile fused into the active model.
+    pub fn apply_revolve(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        axis: RevolveAxis,
+        angle_deg: f64,
+    ) -> Result<(), String> {
+        self.apply_revolve_with(
+            plane,
+            profile,
+            Vec::new(),
+            Vec::new(),
+            BooleanOp::Fuse,
+            axis,
+            angle_deg,
+        )
+    }
+
+    /// Append a revolved sketch profile with optional constraints, holes, and a
+    /// fuse, cut, or common operation against the active model.
+    pub fn apply_revolve_with(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        operation: BooleanOp,
+        axis: RevolveAxis,
+        angle_deg: f64,
+    ) -> Result<(), String> {
+        let profile = normalize_constrained_profile(&profile, &constraints)?;
+        let holes = normalize_sketch_holes(&profile, &holes)?;
+        validate_revolve(plane, &profile, axis, angle_deg)?;
+        for (index, hole) in holes.iter().enumerate() {
+            validate_revolve(plane, hole, axis, angle_deg)
+                .map_err(|err| format!("hole {index}: {err}"))?;
+        }
+        let mut features = self.features.clone();
+        features.push(Feature::Revolve {
+            plane,
+            profile,
+            holes,
+            constraints,
+            operation,
+            axis,
+            angle_deg,
+        });
+        self.replace_features(features)
+    }
+
+    /// Append a lofted sketch between multiple offset sections.
+    pub fn apply_loft(
+        &mut self,
+        plane: Plane,
+        sections: Vec<LoftSection>,
+        ruled: bool,
+    ) -> Result<(), String> {
+        self.apply_loft_with(plane, sections, BooleanOp::Fuse, ruled)
+    }
+
+    /// Append a lofted sketch with an explicit combine operation.
+    pub fn apply_loft_with(
+        &mut self,
+        plane: Plane,
+        sections: Vec<LoftSection>,
+        operation: BooleanOp,
+        ruled: bool,
+    ) -> Result<(), String> {
+        let sections = normalize_loft_sections(&sections)?;
+        let mut features = self.features.clone();
+        features.push(Feature::Loft {
+            plane,
+            sections,
+            operation,
+            ruled,
+        });
+        self.replace_features(features)
+    }
+
+    /// Append a sketch profile swept along an open planar path.
+    pub fn apply_path_sweep(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        path: Vec<[f64; 2]>,
+        operation: BooleanOp,
+        ruled: bool,
+    ) -> Result<(), String> {
+        let profile = normalize_constrained_profile(&profile, &constraints)?;
+        let holes = normalize_sketch_holes(&profile, &holes)?;
+        let path = normalize_sketch_path(&path)?;
+        let mut features = self.features.clone();
+        features.push(Feature::PathSweep {
+            plane,
+            profile,
+            holes,
+            constraints,
+            path,
+            operation,
+            ruled,
+        });
+        self.replace_features(features)
+    }
+
     /// Resolve a feature target to its 1-based history index.
     pub fn resolve_feature(&self, target: &FeatureTarget) -> Result<usize, String> {
         match target {
@@ -195,6 +347,38 @@ impl CadDocument {
             None => None,
         };
         if edit.has_geometry_edits() {
+            let feature_id = self.feature_ids.get(slot).cloned().unwrap_or_default();
+            for field in edit.provided_fields() {
+                if field == "name" {
+                    continue;
+                }
+                let candidates: Vec<&str> = match field {
+                    "translate" => vec!["translate_x", "translate_y", "translate_z"],
+                    "rotate_deg" => vec!["rotate_x", "rotate_y", "rotate_z"],
+                    other => vec![other],
+                };
+                if let Some(binding) = candidates.iter().find_map(|name| {
+                    self.bindings
+                        .iter()
+                        .find(|item| item.feature == feature_id && item.parameter == *name)
+                }) {
+                    return Err(format!(
+                        "feature {index}: parameter '{}' is bound to expression '{}'; edit the parameter or unbind it first",
+                        binding.parameter, binding.expression
+                    ));
+                }
+                if field == "constraints" {
+                    if let Some(binding) = self.bindings.iter().find(|item| {
+                        item.feature == feature_id
+                            && crate::sketch::is_constraint_binding(&item.parameter)
+                    }) {
+                        return Err(format!(
+                            "feature {index}: parameter '{}' is bound to expression '{}'; edit the parameter or unbind it first",
+                            binding.parameter, binding.expression
+                        ));
+                    }
+                }
+            }
             let mut features = self.features.clone();
             let target = &mut features[slot];
             let label = target.label();
@@ -239,18 +423,21 @@ impl CadDocument {
         self.features
             .iter()
             .enumerate()
-            .map(|(index, feature)| HistoryFeature {
-                index: index + 1,
-                id: self
-                    .feature_ids
-                    .get(index)
-                    .cloned()
-                    .unwrap_or_else(|| format_feature_id(index as u32 + 1)),
-                name: self.feature_names.get(index).cloned().flatten(),
-                kind: feature.kind().to_string(),
-                label: feature.label(),
-                editable: feature.editable(),
-                detail: Some(feature.clone()),
+            .map(|(index, feature)| {
+                let display = self.resolved_features.get(index).unwrap_or(feature);
+                HistoryFeature {
+                    index: index + 1,
+                    id: self
+                        .feature_ids
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| format_feature_id(index as u32 + 1)),
+                    name: self.feature_names.get(index).cloned().flatten(),
+                    kind: display.kind().to_string(),
+                    label: display.label(),
+                    editable: feature.editable(),
+                    detail: Some(display.clone()),
+                }
             })
             .collect()
     }

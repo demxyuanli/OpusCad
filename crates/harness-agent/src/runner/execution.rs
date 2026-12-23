@@ -13,7 +13,7 @@ use crate::policy::{
 };
 use crate::session::TimelineEntry;
 use crate::tools::{
-    display_tool_name, execute_tool, parse_tool_args, tool_step_label, ToolOutcome,
+    display_tool_name, execute_tool_guarded, parse_tool_args, tool_step_label, ToolOutcome,
 };
 
 use super::{Runner, APPROVAL_TIMEOUT_SECS, MAX_SELF_CORRECTION_RETRIES};
@@ -227,7 +227,7 @@ impl Runner<'_> {
 
             let started = Instant::now();
             let outcome = match &parsed {
-                Ok(args) => execute_tool(&canonical, args, self.executor),
+                Ok(args) => execute_tool_guarded(&canonical, args, self.executor),
                 Err(err) => ToolOutcome {
                     ok: false,
                     output: err.clone(),

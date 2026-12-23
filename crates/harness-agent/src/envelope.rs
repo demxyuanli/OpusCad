@@ -16,9 +16,14 @@ fn tool_docs(tool: &str) -> Vec<String> {
         "geometry_fillet" | "geometry_chamfer" | "geometry_shell" => {
             &["query.topology", "feature.edit", "document.history"]
         }
-        "geometry_build_wedge" | "geometry_pattern" | "geometry_mirror" | "geometry_sweep" => {
-            &["feature.edit", "document.history", "query.measure"]
-        }
+        "geometry_build_wedge"
+        | "geometry_pattern"
+        | "geometry_mirror"
+        | "geometry_sweep"
+        | "geometry_extrude"
+        | "geometry_revolve"
+        | "geometry_loft"
+        | "geometry_path_sweep" => &["feature.edit", "document.history", "query.measure"],
         "geometry_boolean" | "geometry_transform" => {
             &["geometry.boolean", "feature.edit", "document.history"]
         }
@@ -30,6 +35,12 @@ fn tool_docs(tool: &str) -> Vec<String> {
         | "viewport_set_standard_view"
         | "viewport_capture" => &["viewport.camera", "viewport.capture"],
         "feature_edit" => &["feature.edit", "document.history", "query.topology"],
+        "parameter_set" | "parameter_list" | "parameter_delete" => {
+            &["parameter.expr", "parameter.bind", "document.history"]
+        }
+        "feature_bind" | "feature_unbind" => {
+            &["parameter.expr", "parameter.bind", "feature.edit"]
+        }
         "project_save" | "project_load" => &["project.save", "project.load", "project.v3"],
         "file_export" | "file_import" => &["file.export", "file.import"],
         "document_history" | "document_undo" | "document_redo" => &["document.history"],
@@ -74,6 +85,42 @@ fn error_hints(tool: &str, message: &str) -> Vec<String> {
     }
     if lower.contains("closed circular") {
         hints.push("Closed circular rim edges (kind=circle closed in query_topology) are not supported by the kernel fillet/chamfer. Do not retry them; use straight edges or finish with the geometry already built.".to_string());
+    }
+    if lower.contains("parameter cycle") {
+        hints.push("Break the cycle: set one parameter to a literal or reference a different parameter, then re-apply dependent expressions.".to_string());
+    }
+    if lower.contains("unknown parameter") {
+        hints.push("Call parameter_list first; parameter_set expressions may only reference already defined parameters.".to_string());
+    }
+    if lower.contains("profile") {
+        hints.push("Provide a closed polygon profile of 3 to 256 [u, v] points with positive area on the chosen sketch plane.".to_string());
+    }
+    if lower.contains("must evaluate to an integer") {
+        hints.push("Integer bindings (count, steps) must evaluate to whole numbers; wrap the expression with floor() or round().".to_string());
+    }
+    if lower.contains("axis binding must evaluate") {
+        hints.push("Bind the revolve axis to an integer selector: 1 = x, 2 = y, 3 = z; the axis must still lie on the sketch plane.".to_string());
+    }
+    if lower.contains("constraint") {
+        hints.push("Sketch constraints use 0-based edge/vertex indices on the normalized profile; parallel/perpendicular/angle need two distinct edges, tangent edges must share a vertex, and length/distance targets must be positive. Bind dimensional targets with constraint_<1-based index>_value.".to_string());
+    }
+    if lower.contains("loft") {
+        hints.push("Loft needs at least two sections with strictly increasing offsets, matching profile point counts and winding, and matching hole loop counts.".to_string());
+    }
+    if lower.contains("path_sweep") || lower.contains("path sweep") || lower.contains("sketch path") {
+        hints.push("Path sweep needs an open planar polyline path with at least two distinct points and a non-reversing tangent; profile coordinates are relative to each path station in the cross-section frame.".to_string());
+    }
+    if lower.contains("axis")
+        && (lower.contains("revolve") || lower.contains("plane"))
+        && !lower.contains("axis binding must evaluate")
+    {
+        hints.push("The revolve axis must lie on the sketch plane: xy allows x or y, yz allows y or z, zx allows z or x, and the profile must stay on one side of the axis.".to_string());
+    }
+    if lower.contains("angle_deg") {
+        hints.push("Use angle_deg in (0, 360] for revolve features.".to_string());
+    }
+    if lower.contains("is bound to expression") {
+        hints.push("The feature parameter is driven by a binding. Change the document parameter or call feature_unbind first.".to_string());
     }
     if hints.is_empty() {
         hints.push(format!(

@@ -14,7 +14,7 @@ use occt_topo::topo_tools::{edges_of, faces_of};
 
 use crate::feature::{
     build_mirror_transform, build_transform, is_identity_transform, validate_chamfer,
-    validate_fillet, validate_multi_transform, validate_shell, validate_wedge, Feature,
+    validate_fillet, validate_multi_transform, validate_shell, validate_wedge, BooleanOp, Feature,
 };
 use crate::io::{import_shape, ImportFormat};
 use crate::model::{shape_from_spec, BuildMeta};
@@ -57,6 +57,17 @@ fn reject_closed_circular_edges(
 mod shell;
 
 use shell::{face_outward_normal, opening_cutter, primitive_shell_inner};
+
+mod sketch;
+
+use sketch::{
+    apply_sketch_operation, build_extrude_shape, build_revolve_shape,
+    require_first_sketch_operation,
+};
+
+mod loft;
+
+use loft::{build_loft_shape, build_path_sweep_shape};
 
 impl CadDocument {
     pub(super) fn replay(
@@ -113,6 +124,92 @@ impl CadDocument {
                 };
                 (shape, spec, meta)
             }
+            Feature::Extrude {
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                height,
+            } => {
+                require_first_sketch_operation(1, first, *operation, "extrude")?;
+                let shape = build_extrude_shape(
+                    1, first, *plane, profile, holes, constraints, *height,
+                )?;
+                let mut spec = CadSpec::for_kind(CadKind::Box);
+                spec.deflection = deflection;
+                let meta = BuildMeta {
+                    kind: "extrude".to_string(),
+                    title: "Extrude".to_string(),
+                    source: "dogs: BRepBuilderAPI_MakeFace + BRepPrimAPI_MakePrism".to_string(),
+                    label: first.label(),
+                };
+                (shape, spec, meta)
+            }
+            Feature::Revolve {
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                axis,
+                angle_deg,
+            } => {
+                require_first_sketch_operation(1, first, *operation, "revolve")?;
+                let shape = build_revolve_shape(
+                    1, first, *plane, profile, holes, constraints, *axis, *angle_deg,
+                )?;
+                let mut spec = CadSpec::for_kind(CadKind::Box);
+                spec.deflection = deflection;
+                let meta = BuildMeta {
+                    kind: "revolve".to_string(),
+                    title: "Revolve".to_string(),
+                    source: "dogs: BRepBuilderAPI_MakeFace + BRepPrimAPI_MakeRevol".to_string(),
+                    label: first.label(),
+                };
+                (shape, spec, meta)
+            }
+            Feature::Loft {
+                plane,
+                sections,
+                operation,
+                ruled,
+            } => {
+                require_first_sketch_operation(1, first, *operation, "loft")?;
+                let shape = build_loft_shape(1, first, *plane, sections, *ruled)?;
+                let mut spec = CadSpec::for_kind(CadKind::Box);
+                spec.deflection = deflection;
+                let meta = BuildMeta {
+                    kind: "loft".to_string(),
+                    title: "Loft".to_string(),
+                    source: "dogs: BRepOffsetAPI_ThruSections".to_string(),
+                    label: first.label(),
+                };
+                (shape, spec, meta)
+            }
+            Feature::PathSweep {
+                plane,
+                profile,
+                holes,
+                constraints,
+                path,
+                operation,
+                ruled,
+            } => {
+                require_first_sketch_operation(1, first, *operation, "path_sweep")?;
+                let shape = build_path_sweep_shape(
+                    1, first, *plane, profile, holes, constraints, path, *ruled,
+                )?;
+                let mut spec = CadSpec::for_kind(CadKind::Box);
+                spec.deflection = deflection;
+                let meta = BuildMeta {
+                    kind: "path_sweep".to_string(),
+                    title: "Path Sweep".to_string(),
+                    source: "dogs: BRepOffsetAPI_ThruSections profile sweep".to_string(),
+                    label: first.label(),
+                };
+                (shape, spec, meta)
+            }
             Feature::Import {
                 label,
                 source,
@@ -156,7 +253,7 @@ impl CadDocument {
                 return Err(feature_error(
                     1,
                     other,
-                    "the first feature must be a primitive or an import",
+                    "the first feature must be a primitive, wedge, extrude, revolve, loft, path_sweep, or an import",
                 ));
             }
         };
@@ -509,6 +606,158 @@ impl CadDocument {
                     }
                     shape = combined;
                     meta.label = format!("{} (sweep x{})", meta.label, steps);
+                }
+                Feature::Extrude {
+                    plane,
+                    profile,
+                    holes,
+                    constraints,
+                    operation,
+                    height,
+                } => {
+                    let solid = build_extrude_shape(
+                        position, feature, *plane, profile, holes, constraints, *height,
+                    )?;
+                    shape = apply_sketch_operation(
+                        position,
+                        feature,
+                        &shape,
+                        &solid,
+                        *operation,
+                        "extrude",
+                    )?;
+                    let suffix = if *operation == BooleanOp::Fuse {
+                        format!("(extrude h={:.2})", height)
+                    } else {
+                        format!("(extrude {} h={:.2})", operation.as_str(), height)
+                    };
+                    let label = format!("{} {}", meta.label, suffix);
+                    meta = BuildMeta {
+                        kind: "extrude".to_string(),
+                        title: "Extrude".to_string(),
+                        source: format!(
+                            "dogs: BRepBuilderAPI_MakeFace + BRepPrimAPI_MakePrism + {}",
+                            operation.source()
+                        ),
+                        label,
+                    };
+                }
+                Feature::Revolve {
+                    plane,
+                    profile,
+                    holes,
+                    constraints,
+                    operation,
+                    axis,
+                    angle_deg,
+                } => {
+                    let solid = build_revolve_shape(
+                        position,
+                        feature,
+                        *plane,
+                        profile,
+                        holes,
+                        constraints,
+                        *axis,
+                        *angle_deg,
+                    )?;
+                    shape = apply_sketch_operation(
+                        position,
+                        feature,
+                        &shape,
+                        &solid,
+                        *operation,
+                        "revolve",
+                    )?;
+                    let suffix = if *operation == BooleanOp::Fuse {
+                        format!("(revolve {:.1} deg)", angle_deg)
+                    } else {
+                        format!("(revolve {} {:.1} deg)", operation.as_str(), angle_deg)
+                    };
+                    let label = format!("{} {}", meta.label, suffix);
+                    meta = BuildMeta {
+                        kind: "revolve".to_string(),
+                        title: "Revolve".to_string(),
+                        source: format!(
+                            "dogs: BRepBuilderAPI_MakeFace + BRepPrimAPI_MakeRevol + {}",
+                            operation.source()
+                        ),
+                        label,
+                    };
+                }
+                Feature::Loft {
+                    plane,
+                    sections,
+                    operation,
+                    ruled,
+                } => {
+                    let solid = build_loft_shape(position, feature, *plane, sections, *ruled)?;
+                    shape = apply_sketch_operation(
+                        position,
+                        feature,
+                        &shape,
+                        &solid,
+                        *operation,
+                        "loft",
+                    )?;
+                    let suffix = if *operation == BooleanOp::Fuse {
+                        "(loft)".to_string()
+                    } else {
+                        format!("(loft {})", operation.as_str())
+                    };
+                    let label = format!("{} {}", meta.label, suffix);
+                    meta = BuildMeta {
+                        kind: "loft".to_string(),
+                        title: "Loft".to_string(),
+                        source: format!(
+                            "dogs: BRepOffsetAPI_ThruSections + {}",
+                            operation.source()
+                        ),
+                        label,
+                    };
+                }
+                Feature::PathSweep {
+                    plane,
+                    profile,
+                    holes,
+                    constraints,
+                    path,
+                    operation,
+                    ruled,
+                } => {
+                    let solid = build_path_sweep_shape(
+                        position,
+                        feature,
+                        *plane,
+                        profile,
+                        holes,
+                        constraints,
+                        path,
+                        *ruled,
+                    )?;
+                    shape = apply_sketch_operation(
+                        position,
+                        feature,
+                        &shape,
+                        &solid,
+                        *operation,
+                        "path_sweep",
+                    )?;
+                    let suffix = if *operation == BooleanOp::Fuse {
+                        "(path_sweep)".to_string()
+                    } else {
+                        format!("(path_sweep {})", operation.as_str())
+                    };
+                    let label = format!("{} {}", meta.label, suffix);
+                    meta = BuildMeta {
+                        kind: "path_sweep".to_string(),
+                        title: "Path Sweep".to_string(),
+                        source: format!(
+                            "dogs: BRepOffsetAPI_ThruSections profile sweep + {}",
+                            operation.source()
+                        ),
+                        label,
+                    };
                 }
             }
         }

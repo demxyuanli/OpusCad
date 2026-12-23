@@ -1,8 +1,7 @@
 import { tr, useI18n, type TranslateFn } from "./i18n";
-import { SparkIcon, ToolIcon } from "./Icons";
 import { verificationCheckLabel } from "./labels";
 import type { TimelineEntry } from "./types";
-import { parseToolEnvelope, parseToolVerification } from "./verification";
+import { parseToolEnvelope, parseToolVerification, type ToolVerification } from "./verification";
 
 type TimelineEntryViewProps = {
   entry: TimelineEntry;
@@ -125,6 +124,30 @@ function stepLabel(label: string, t: TranslateFn): string {
   return label;
 }
 
+function firstLine(text: string): string {
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line) {
+      return line;
+    }
+  }
+  return "";
+}
+
+function toolDigest(
+  entry: TimelineEntry,
+  verification: ToolVerification | null,
+  outputText: string,
+): { text: string; tone: "ok" | "error" } {
+  if (entry.status === "error" || entry.status === "denied") {
+    return { text: firstLine(outputText), tone: "error" };
+  }
+  if (entry.status === "pending" || entry.status === "running") {
+    return { text: "", tone: "ok" };
+  }
+  return { text: verification?.shape || firstLine(outputText), tone: "ok" };
+}
+
 function TimelineEntryView({
   entry,
   onApproval,
@@ -135,15 +158,17 @@ function TimelineEntryView({
   planBusy,
 }: TimelineEntryViewProps) {
   const { t } = useI18n();
+
   if (entry.kind === "user") {
     return (
       <div className="entry entry-user">
-        <div className="user-bubble">{entry.body}</div>
-        <div className="entry-caption">
-          {entry.meta
-            ? t("timeline.userCaption", { turn: entry.meta.replace("#", "") })
-            : t("timeline.you")}
+        <div className="turn-head">
+          <span className="turn-who">{t("timeline.you")}</span>
+          {entry.meta ? (
+            <span className="turn-when">{t("timeline.turn", { turn: entry.meta.replace("#", "") })}</span>
+          ) : null}
         </div>
+        <p className="turn-prompt">{entry.body}</p>
       </div>
     );
   }
@@ -152,23 +177,18 @@ function TimelineEntryView({
     const checkpointId = entry.meta || entry.checkpoint;
     return (
       <div className="entry entry-checkpoint">
-        <div className="checkpoint-marker">
-          <span className="checkpoint-node" />
-          <span className="checkpoint-label">{t("timeline.checkpoint")}</span>
-          <code className="checkpoint-code">{checkpointId}</code>
-          <span className="checkpoint-turn">{t("timeline.checkpointTurn")}</span>
-          {onRewindCheckpoint && checkpointId ? (
-            <button
-              type="button"
-              className="checkpoint-rewind"
-              onClick={() => onRewindCheckpoint(checkpointId)}
-              title={t("checkpoint.rewindTitle", { id: checkpointId })}
-            >
-              {t("checkpoint.rewind")}
-            </button>
-          ) : null}
-          <span className="checkpoint-rule" />
-        </div>
+        <span className="checkpoint-code">{checkpointId}</span>
+        <span className="checkpoint-rule" />
+        {onRewindCheckpoint && checkpointId ? (
+          <button
+            type="button"
+            className="checkpoint-rewind"
+            onClick={() => onRewindCheckpoint(checkpointId)}
+            title={t("checkpoint.rewindTitle", { id: checkpointId })}
+          >
+            {t("checkpoint.rewind")}
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -176,55 +196,64 @@ function TimelineEntryView({
   if (entry.kind === "plan") {
     const doneSteps = entry.steps.filter((step) => step.status === "done").length;
     const totalSteps = entry.steps.length;
+    const pending = entry.status === "pending";
+    const live = pending || entry.status === "running";
+    const head = (
+      <span className="row-head">
+        <span className="row-title">{t("timeline.executionPlan")}</span>
+        {totalSteps > 0 ? (
+          <span className="row-count">
+            {doneSteps}/{totalSteps}
+          </span>
+        ) : null}
+        <span className={`row-state state-${entry.status}`}>{statusLabel(entry.status, t)}</span>
+      </span>
+    );
+    const steps = (
+      <ol className="plan-steps">
+        {entry.steps.map((step) => (
+          <li key={step.id} className={`plan-step step-${step.status}`}>
+            <span className="step-mark" />
+            <span className="step-label">{stepLabel(step.label, t)}</span>
+            <span className="step-state">{stepStatusLabel(step.status, t)}</span>
+          </li>
+        ))}
+      </ol>
+    );
+    if (!live) {
+      return (
+        <details className={`entry entry-plan status-${entry.status}`}>
+          <summary className="row-summary">{head}</summary>
+          {steps}
+        </details>
+      );
+    }
     return (
       <div className={`entry entry-plan status-${entry.status}`}>
-        <div className="plan-header">
-          <div className="plan-title-row">
-            <div className="plan-title">{t("timeline.executionPlan")}</div>
-            {entry.checkpoint ? <span className="cp-chip">{entry.checkpoint}</span> : null}
-            {totalSteps > 0 ? (
-              <span className="plan-progress">
-                {doneSteps}/{totalSteps}
-              </span>
-            ) : null}
-          </div>
-          <span className={`status-badge status-${entry.status}`}>
-            {statusLabel(entry.status, t)}
-          </span>
-        </div>
-        {entry.status === "pending" ? (
-          <div className="plan-pending-note">
-            {entry.body || t("plan.awaitingConfirmation")}
-          </div>
-        ) : null}
-        <div className="plan-rail">
-          {entry.steps.map((step) => (
-            <div key={step.id} className={`plan-step step-${step.status}`}>
-              <span className="step-index">{step.id}</span>
-              <span className="step-label">{stepLabel(step.label, t)}</span>
-              <span className="step-state">{stepStatusLabel(step.status, t)}</span>
+        {head}
+        {steps}
+        {pending ? (
+          <>
+            <p className="plan-note">{entry.body || t("plan.awaitingConfirmation")}</p>
+            <div className="plan-actions">
+              <button
+                type="button"
+                className="plan-confirm"
+                disabled={planBusy}
+                onClick={() => onPlanConfirm?.()}
+              >
+                {planBusy ? t("plan.confirming") : t("plan.confirm")}
+              </button>
+              <button
+                type="button"
+                className="plan-reject"
+                disabled={planBusy}
+                onClick={() => onPlanReject?.()}
+              >
+                {t("plan.reject")}
+              </button>
             </div>
-          ))}
-        </div>
-        {entry.status === "pending" ? (
-          <div className="plan-actions">
-            <button
-              type="button"
-              className="plan-confirm"
-              disabled={planBusy}
-              onClick={() => onPlanConfirm?.()}
-            >
-              {planBusy ? t("plan.confirming") : t("plan.confirm")}
-            </button>
-            <button
-              type="button"
-              className="plan-reject"
-              disabled={planBusy}
-              onClick={() => onPlanReject?.()}
-            >
-              {t("plan.reject")}
-            </button>
-          </div>
+          </>
         ) : null}
       </div>
     );
@@ -232,14 +261,16 @@ function TimelineEntryView({
 
   if (entry.kind === "thought") {
     return (
-      <details className={`entry thought-card status-${entry.status}`} open={entry.status === "streaming"}>
-        <summary className="thought-summary">
-          <span className="thought-glyph">~</span>
-          <span className="thought-title">
-            {entry.title ? entryTitle(entry.title, t("timeline.reasoning"), t) : t("timeline.reasoning")}
-          </span>
-          <span className={`status-badge status-${entry.status}`}>
-            {statusLabel(entry.status, t)}
+      <details
+        className={`entry entry-thought status-${entry.status}`}
+        open={entry.status === "streaming"}
+      >
+        <summary className="row-summary">
+          <span className="row-head">
+            <span className="row-title">
+              {entry.title ? entryTitle(entry.title, t("timeline.reasoning"), t) : t("timeline.reasoning")}
+            </span>
+            <span className={`row-state state-${entry.status}`}>{statusLabel(entry.status, t)}</span>
           </span>
         </summary>
         <div className="thought-body">
@@ -256,11 +287,10 @@ function TimelineEntryView({
     const verification = parseToolVerification(entry.output);
     const envelope = parseToolEnvelope(entry.output);
     const outputText = envelope ? envelope.message : entry.output;
-    const failedChecks = verification ? verification.total - verification.passedCount : 0;
-    const toolState =
-      entry.status === "running" || entry.status === "pending"
-        ? statusLabel(entry.meta || entry.status, t)
-        : `${entry.duration_ms} ms`;
+    const failedChecks = verification ? verification.checks.filter((check) => !check.passed) : [];
+    const live = entry.status === "running" || entry.status === "pending";
+    const failed = entry.status === "error" || entry.status === "denied";
+    const digest = toolDigest(entry, verification, outputText);
     const metrics: { key: string; value: string }[] = [];
     if (verification) {
       if (verification.volume) {
@@ -280,27 +310,48 @@ function TimelineEntryView({
       }
     }
     return (
-      <details className={`entry tool-card status-${entry.status}`} open>
-        <summary className="tool-summary">
-          <span className="tool-glyph">
-            <ToolIcon size={13} />
+      <details className={`entry entry-tool status-${entry.status}`} open={live}>
+        <summary className="row-summary">
+          <span className="row-head">
+            <span className="row-title tool-name">
+              {entry.tool || entry.title || t("timeline.toolFallback")}
+            </span>
+            {live || failed ? (
+              <span className={`row-state state-${entry.status}`}>
+                {statusLabel(entry.meta || entry.status, t)}
+              </span>
+            ) : null}
+            {verification ? (
+              <span className={`seal ${verification.passed ? "is-pass" : "is-fail"}`}>
+                {verification.passed
+                  ? t("status.verificationPass", {
+                      pass: verification.passedCount,
+                      total: verification.total,
+                    })
+                  : t("status.verificationFail", {
+                      fail: failedChecks.length,
+                      total: verification.total,
+                    })}
+              </span>
+            ) : null}
+            {live ? null : <span className="row-time">{`${entry.duration_ms} ms`}</span>}
           </span>
-          <span className="tool-name">
-            {entry.tool || entry.title || t("timeline.toolFallback")}
-          </span>
-          <span className={`status-badge status-${entry.status}`}>
-            {statusLabel(entry.status, t)}
-          </span>
-          <span className="tool-duration">{toolState}</span>
+          {digest.text ? (
+            <span className={`row-digest ${digest.tone === "error" ? "tone-error" : ""}`}>
+              {digest.text}
+            </span>
+          ) : null}
         </summary>
-        <div className="tool-body">
+        <div className="row-body">
           {awaitingApproval ? (
-            <div className="approval-card">
-              <div className="approval-head">
-                <span className="approval-title">{t("approval.required")}</span>
-                <span className="approval-risk">{riskLabel(entry.risk, t)}</span>
+            <div className="approval-row">
+              <div className="approval-copy">
+                <div className="approval-head">
+                  <span className="approval-title">{t("approval.required")}</span>
+                  <span className="approval-risk">{riskLabel(entry.risk, t)}</span>
+                </div>
+                <p className="approval-note">{t("approval.note")}</p>
               </div>
-              <div className="approval-note">{t("approval.note")}</div>
               <div className="approval-actions">
                 <button
                   type="button"
@@ -321,57 +372,35 @@ function TimelineEntryView({
               </div>
             </div>
           ) : null}
-          {verification ? (
-            <div className={`verification-strip ${verification.passed ? "is-pass" : "is-fail"}`}>
-              <div className="verification-head">
-                <span
-                  className={`verification-seal ${verification.passed ? "is-pass" : "is-fail"}`}
-                >
-                  <span className="seal-mark" />
-                  {verification.passed ? t("verification.pass") : t("verification.fail")}
-                  <span className="seal-count">
-                    {verification.passed
-                      ? `${verification.passedCount}/${verification.total}`
-                      : `${failedChecks}/${verification.total}`}
-                  </span>
+          {failedChecks.length > 0 ? (
+            <p className="fail-line">
+              {failedChecks.map((check) => (
+                <span key={check.name} className="fail-item" title={check.detail || check.name}>
+                  {verificationCheckLabel(check.name, t)}
+                  {check.detail ? `: ${check.detail}` : ""}
                 </span>
-                {entry.checkpoint ? <span className="cp-chip">{entry.checkpoint}</span> : null}
-                {verification.editedFeature ? (
-                  <span className="metric-chip">
-                    {t("verification.editedFeature", { index: verification.editedFeature })}
-                  </span>
-                ) : null}
-              </div>
-              <div className="verification-checks">
-                {verification.checks.map((check) => (
-                  <span
-                    key={check.name}
-                    className={`check-chip ${check.passed ? "is-pass" : "is-fail"}`}
-                    title={check.detail || check.name}
-                  >
-                    {verificationCheckLabel(check.name, t)}
-                  </span>
-                ))}
-              </div>
-              {metrics.length > 0 ? (
-                <div className="verification-metrics">
-                  {metrics.map((metric) => (
-                    <span key={metric.key} className="metric-chip">
-                      <span className="metric-key">{metric.key}</span> {metric.value}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+              ))}
+            </p>
           ) : null}
-          <div className="tool-section">
-            <div className="tool-section-label">{t("timeline.arguments")}</div>
-            <pre className="tool-code">{entry.args || "{}"}</pre>
-          </div>
+          {metrics.length > 0 ? (
+            <p className="metric-line">
+              {metrics.map((metric) => (
+                <span key={metric.key} className="metric">
+                  <span className="metric-key">{metric.key}</span>
+                  {metric.value}
+                </span>
+              ))}
+            </p>
+          ) : null}
+          {verification?.editedFeature ? (
+            <p className="meta-line">
+              {t("verification.editedFeature", { index: verification.editedFeature })}
+            </p>
+          ) : null}
           {envelope && envelope.hints.length > 0 ? (
-            <div className="tool-hints">
-              <div className="tool-section-label">{t("tool.hints")}</div>
-              <ul>
+            <div className="note-line">
+              <span className="line-label">{t("tool.hints")}</span>
+              <ul className="note-list">
                 {envelope.hints.map((hint, index) => (
                   <li key={index}>{hint}</li>
                 ))}
@@ -379,24 +408,18 @@ function TimelineEntryView({
             </div>
           ) : null}
           {envelope && envelope.docs.length > 0 ? (
-            <div className="tool-docs">
-              <span className="tool-section-label">{t("tool.docs")}</span>
-              {envelope.docs.map((doc) => (
-                <span key={doc} className="metric-chip">
-                  {doc}
-                </span>
-              ))}
-            </div>
+            <p className="note-line">
+              <span className="line-label">{t("tool.docs")}</span>
+              <span className="note-text">{envelope.docs.join(" · ")}</span>
+            </p>
           ) : null}
-          <div className="tool-section">
-            <div className="tool-section-label">{t("timeline.output")}</div>
-            <pre
-              className={`tool-code ${
-                entry.status === "error" || entry.status === "denied" ? "is-error" : ""
-              }`}
-            >
-              {outputText}
-            </pre>
+          <div className="code-block">
+            <span className="line-label">{t("timeline.arguments")}</span>
+            <pre className="tool-code">{entry.args || "{}"}</pre>
+          </div>
+          <div className="code-block">
+            <span className="line-label">{t("timeline.output")}</span>
+            <pre className={`tool-code ${failed ? "is-error" : ""}`}>{outputText}</pre>
           </div>
         </div>
       </details>
@@ -405,20 +428,15 @@ function TimelineEntryView({
 
   return (
     <div className={`entry entry-assistant status-${entry.status}`}>
-      <div className="assistant-avatar">
-        <SparkIcon size={14} />
+      <div className="row-head">
+        <span className="row-title">
+          {entry.title ? entryTitle(entry.title, t("timeline.agent"), t) : t("timeline.agent")}
+        </span>
+        {entry.meta ? <span className="row-meta">{entry.meta}</span> : null}
       </div>
-      <div className="assistant-content">
-        <div className="assistant-head">
-          <span className="assistant-name">
-            {entry.title ? entryTitle(entry.title, t("timeline.agent"), t) : t("timeline.agent")}
-          </span>
-          {entry.meta ? <span className="assistant-meta">{entry.meta}</span> : null}
-        </div>
-        <div className="assistant-body">
-          {entry.body}
-          {entry.status === "streaming" ? <span className="stream-caret" /> : null}
-        </div>
+      <div className="assistant-body">
+        {entry.body}
+        {entry.status === "streaming" ? <span className="stream-caret" /> : null}
       </div>
     </div>
   );

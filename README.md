@@ -5,7 +5,7 @@
 - 用自然语言或其他大模型驱动参数化 B-Rep 建模，所有几何操作基于 Rust 移植的 OCCT 内核（[dogs](https://github.com/demxyuanli/dogs)）。
 - 原生嵌入式实时视口（winit + wgpu，经 rustcoin3d 渲染），支持多文档标签页、自动拟合、标准视图、显示模式与离屏截图。
 - 完整 Agent 协作循环：工作模式（Ask / Plan / Build / Inspect）、计划确认、统一工具结果信封、结构化自纠错、命名检查点回退、会话持久化与归档恢复。
-- 确定性离线评测与回归基线：58 个场景全通过、基线对比与结构化漂移报告。
+- 确定性离线评测与回归基线：100 个场景全通过、基线对比与结构化漂移报告。
 
 > 当前版本：`0.1.0`（本地与远端标签 `v0.1.0`、`v0.1.1`）。
 
@@ -15,10 +15,12 @@
 
 ### 建模与几何内核（R3）
 
-- 参数化特征：`box`、`cylinder`、`sphere`、`cone`、`torus`、`plate_hole`，以及布尔（cut / fuse / common）、变换、圆角 `fillet`、倒角 `chamfer`、抽壳 `shell`、楔形 `wedge`、阵列 `pattern`、镜像 `mirror`、扫掠 `sweep`。
+- 参数化特征：`box`、`cylinder`、`sphere`、`cone`、`torus`、`plate_hole`，以及布尔（cut / fuse / common）、变换、圆角 `fillet`、倒角 `chamfer`、抽壳 `shell`、楔形 `wedge`、二维草图拉伸 `extrude`、二维草图旋转 `revolve`、草图放样 `loft`、沿路径扫掠 `path_sweep`、阵列 `pattern`、镜像 `mirror`、扫掠 `sweep`。
+- 草图特征：`extrude` / `revolve` / `path_sweep` 在原点平面（`xy` / `yz` / `zx`）上以闭合二维轮廓点列 (`[u, v]`) 构建实体并支持可绑定尺寸的草图约束求解（`parallel` / `perpendicular` / `tangent` / `length` / `distance` / `angle`，作用于规范化外轮廓 0-based 边/顶点，最小范数 Gauss-Newton 求解）；`extrude` 沿平面法向拉伸 `height`；`revolve` 绕位于草图平面内的原点轴（`x` / `y` / `z`）旋转 `angle_deg ∈ (0, 360]`，轮廓需位于旋转轴一侧；`loft` 在严格递增偏移的平行平面间连接 2–32 个截面（支持 `ruled` 直纹/平滑与内孔）；`path_sweep` 沿 2–64 点开放平面折线路径扫掠截面轮廓（`[a, b]` 相对路径站点：初始切线左法向与平面法向）。支持最多 16 个内孔闭环 `holes`（须严格位于外轮廓内部且互不重叠，总点数 ≤ 1024），以及 `operation` 组合方式（`fuse` 融合 / `cut` 切除 / `common` 求交；首特征仅允许 `fuse`）。支持 `feature_edit` 编辑平面、轮廓、约束、内孔、路径、截面、组合方式、尺寸/轴/角度/`ruled` 与参数绑定。
 - 每个特征带稳定 `FeatureId`（`F-nnn`）与可选名称，支持按索引 / ID / 名称编辑与重命名，编辑后可完整重放历史。
 - 五项验证门禁（体积、包围盒、拓扑、网格、验证状态），失败不提交文档。
-- 工程格式 v3：保存特征历史、稳定 ID 与命名，并兼容 v1 / v2 自动迁移。
+- 参数化表达式与绑定：文档级命名参数支持算术、常量 `pi`、数学函数（`sqrt` / `abs` / `sin` / `cos` / `tan` / `floor` / `ceil` / `round` / `min` / `max` / `pow`）与参数引用，按依赖拓扑求值并检测循环；特征参数共 21 项可绑定到表达式：12 个标量尺寸（`width` / `depth` / `height` / `radius` / `top_radius` / `major_radius` / `minor_radius` / `hole_radius` / `distance` / `thickness` / `ltx` / `angle_deg`）、6 个向量分量（`translate_x` / `translate_y` / `translate_z` / `rotate_x` / `rotate_y` / `rotate_z`，作用于 boolean / transform / pattern / sweep）、2 个整数（`count` / `steps`，须求值为整数）与旋转轴选择器（`axis`：1 = x、2 = y、3 = z），另支持草图约束尺寸绑定 `constraint_<1-based index>_value`（作用于 extrude / revolve / path_sweep 的 length / distance / angle 约束）；修改参数即原子重放整条特征链，解绑冻结当前求值；提供 `parameter_set` / `parameter_list` / `parameter_delete` / `feature_bind` / `feature_unbind` 工具与前端“参数”Dock 编辑面板。
+- 工程格式 v5：保存特征历史、稳定 ID、命名、参数定义与绑定，以及草图 `extrude` / `revolve` / `loft` / `path_sweep` 特征与约束（`constraints` / `sections` / `path` / `ruled`），并兼容 v1 / v2 / v3 / v4 自动迁移。
 - 导入导出：STEP / BREP 导入、STEP / STL / OBJ / BREP 导出（导出与导入需审批）。
 
 ### 查询与视图（R3）
@@ -38,7 +40,8 @@
 
 ### 工作台与界面（R1）
 
-- 精密蓝图视觉语言：Dark / Midnight / Light 三主题语义令牌、蓝图网格、验证印章、计划轨、检查点标记、等宽指标。
+- 精密蓝图视觉语言：Dark / Midnight / Light 三主题语义令牌、蓝图网格、验证结果、计划轨、检查点标记、等宽指标。
+- Agent 会话流：按回合分组的扁平日志结构（每回合以检查点分隔线与用户提示开头，其余条目挂在同一条左侧轨道上且不使用卡片边框）；工具调用默认折叠为一行摘要（工具名、状态、验证结果、耗时）加一行结果摘要，展开后显示失败检查、指标、恢复提示与参数/输出代码块；待审批调用同时显示行内审批行与输入框上方的固定审批栏。
 - 三栏布局：左侧导航（可折叠为 54px 图标轨道）、中间 Agent 会话区、右侧原生视口与五标签检查器（参数 / 特征 / 工作区 / 评测 / 运行时）。
 - 多文档标签页：独立文档与撤销/重做栈（上限 64），标签与活动模型持久化。
 - 完整中英文 i18n；标题栏“?”帮助弹窗包含快速上手、工具参考与应用内图文设计蓝图。
@@ -51,7 +54,7 @@
 - **在线备份与恢复**：历史弹窗“备份数据库”通过 `VACUUM INTO` 将一致性快照写入 `sandbox/exports/session-backup-<时间戳>.db`，并校验备份完整性（`PRAGMA integrity_check`）与会话/归档/检查点计数；弹窗底部“数据库备份”列表展示每个备份（含自动生成的 `session-pre-restore-*.db` 安全备份）的有效性、计数与时间，可在确认后恢复备份（恢复前自动写入安全备份、通过 SQLite 在线备份 API 替换活动数据库并保留旧版 schema 自动升级、重新加载会话/工作区/检查点并同步视口，失败时回滚到安全备份）或删除备份。
 - **对话导出**：将当前会话完整导出为 Markdown 到 `sandbox/exports/conversation-<时间戳>-<轮次>.md`。
 - **插件 SDK 与 MCP stdio**：`sandbox/plugins/*.json` 通过 Schema-driven manifest 注册新工具与 `auto` / `confirm` 审批策略，不修改 Agent 主循环；提供 `echo` / `sum` 处理器与 MCP `tools/list` manifest 转换桥；`format = "3dexplorer-mcp-server"` 配置启动外部 MCP stdio 子进程，完成 `initialize` / `tools/list` / `tools/call` 握手并桥接为 `mcp_<server>_<tool>` 插件工具（默认 `confirm` 审批、超时、关闭清理，`command`/`args` 支持 `{exe}` 占位符），内置 `--mcp-echo-server` 确定性参考服务器。
-- **评测与基线**：`harness-eval` 提供 58 个确定性场景（基础特征、编辑重放与回滚、导入导出、故障恢复、R3/R4 工具域、会话归档与恢复回滚、搜索索引与在线备份、备份校验/恢复/安全回滚/删除生命周期、外部 MCP stdio 工具/拒绝/错误恢复），生成 JSON 报告、基线对比漂移报告，并可在桌面 Evaluation 面板直接运行。
+- **评测与基线**：`harness-eval` 提供 100 个确定性场景（基础特征、编辑重放与回滚、导入导出、故障恢复、R3/R4 工具域、草图拉伸/旋转与多内孔/切除/求交、草图约束求解/绑定/恢复、放样与路径扫掠、标量/向量/整数/旋转轴/约束尺寸参数绑定、外部 STEP 导入与标准视图/显示模式/截图及恢复、会话归档与恢复回滚、搜索索引与在线备份、备份校验/恢复/安全回滚/删除生命周期、外部 MCP stdio 工具/拒绝/错误恢复），生成 JSON 报告、基线对比漂移报告，并可在桌面 Evaluation 面板直接运行。
 
 ---
 
@@ -75,10 +78,10 @@ flowchart TB
     subgraph Crates["Rust Workspace Crates"]
         CA["harness-agent<br/>mode / runner / envelope / context / session_store / plugin dispatch"]
         CAI["harness-ai<br/>OpenAI / DeepSeek compatible + LocalProvider"]
-        CC["harness-cad<br/>Feature / CadDocument / replay / verify / project v3"]
+        CC["harness-cad<br/>Feature / CadDocument / expr / parameters / sketch constraints / replay / project v5"]
         CV["harness-viz<br/>viewport / scenes / cad bridge"]
         CP["harness-plugin<br/>manifest / MCP stdio / registry / handlers"]
-        CE["harness-eval<br/>58 scenarios / baseline / drift report"]
+        CE["harness-eval<br/>100 scenarios / baseline / drift report"]
     end
 
     DOGS["dogs<br/>Rust OCCT B-Rep kernel (sibling repo)"]
@@ -106,15 +109,15 @@ flowchart TB
 |---|---|
 | `crates/harness-ai` | 模型提供方适配：OpenAI / DeepSeek 兼容流式与非流式 API、SSE 解析、配置合并与环境变量回退、连接探测 |
 | `crates/harness-agent` | Agent 循环、工具目录与参数校验、模式策略、计划确认、检查点回退、统一信封、动态上下文、SQLite 会话持久化/全文搜索/在线备份与归档、对话 Markdown 导出、本地确定性意图解析 |
-| `crates/harness-cad` | `CadSpec` / `Feature` / `CadDocument` / 重放 / 五项验证 / 查询 / 工程 v3 IO，桥接 dogs B-Rep 内核 |
+| `crates/harness-cad` | `CadSpec` / `Feature` / `CadDocument` / 表达式求值 / 参数依赖与绑定 / 草图约束求解 / 草图拉伸、旋转、放样与路径扫掠 / 重放 / 五项验证 / 查询 / 工程 v5 IO，桥接 dogs B-Rep 内核 |
 | `crates/harness-viz` | 视口渲染线程、显示模式、场景与 CAD 构建结果呈现桥接、离屏截图 |
 | `crates/harness-plugin` | 插件 manifest 校验与注册、审批策略、示例处理器、MCP manifest 转换、外部 MCP stdio 客户端传输与参考服务器 |
-| `crates/harness-eval` | 无头工具执行器、确定性场景提供方与故障注入、58 场景验证、报告与基线漂移 CLI |
+| `crates/harness-eval` | 无头工具执行器、确定性场景提供方与故障注入、100 场景验证、报告与基线漂移 CLI |
 | `apps/desktop` | Tauri v2 桌面宿主：窗口/无边框标题栏能力、命令注册、Agent 线程、视口宿主线程、沙箱与平台对话框 |
 | `web` | React 19 + TypeScript + Vite 前端工作台 |
 | `data/occ` | STEP / OBJ 示例模型（由 Git LFS 管理） |
 | `docs` | `requirements.md` 需求规格与 `design.md` 详细设计（模块、协议、状态流、测试与实施记录） |
-| `benchmarks` | `baseline.json` 58 场景回归基线 |
+| `benchmarks` | `baseline.json` 100 场景回归基线 |
 
 ---
 
@@ -223,7 +226,7 @@ Reset camera
 Show the PBR sphere showcase
 ```
 
-倒角 / 抽壳 / 楔形 / 阵列 / 镜像 / 扫掠、查询（`query_measure` / `query_topology` / `query_section`）、标准视图与截图（`viewport_capture`）等扩展工具由 Agent 工具目录直接暴露，需配置 OpenAI 兼容模型后通过自然语言调用；接入真实模型后可直接使用中文多轮任务（如“创建一把锤子”“测量当前模型体积”“把圆角改到 0.3 并重放”）。
+倒角 / 抽壳 / 楔形 / 草图拉伸 `geometry_extrude` / 草图旋转 `geometry_revolve` / 草图约束 / 放样 `geometry_loft` / 路径扫掠 `geometry_path_sweep` / 阵列 / 镜像 / 扫掠、查询（`query_measure` / `query_topology` / `query_section`）、标准视图与截图（`viewport_capture`）、参数表达式与绑定（`parameter_set` / `parameter_list` / `parameter_delete` / `feature_bind` / `feature_unbind`）等扩展工具由 Agent 工具目录直接暴露（40 个内置工具），需配置 OpenAI 兼容模型后通过自然语言调用；接入真实模型后可直接使用中文多轮任务（如“创建一把锤子”“测量当前模型体积”“把圆角改到 0.3 并重放”“把矩形草图拉伸 2”“给轮廓加平行和长度约束并绑定到参数”“放样两个截面”“沿路径扫掠一个方形截面”）。前端“参数”Dock 提供文档参数列表、表达式编辑与特征参数绑定/解绑表单，FeatureEditor 支持编辑草图平面、轮廓点、约束 JSON、内孔、路径点、放样截面、拉伸高度、旋转轴、旋转角度与 `ruled`，并按特征类型枚举可绑定参数（标量、向量分量、整数、旋转轴与约束尺寸）。
 
 ### 检查点、历史与归档
 
@@ -239,7 +242,7 @@ Show the PBR sphere showcase
 sandbox/
 ├── exports/      # 导出模型与对话 Markdown、会话数据库备份、评测报告
 ├── imports/      # 导入的 STEP / BREP 源文件
-├── projects/     # 工程 .3dxproj（v3）
+├── projects/     # 工程 .3dxproj（v5）
 ├── captures/     # viewport_capture 截图 capture-nnn.png
 ├── plugins/      # 插件 manifest *.json
 └── sessions/
@@ -300,7 +303,7 @@ sandbox/
 
 ## 评测与回归基线
 
-命令行运行全部 58 个确定性场景，并与基线对比：
+命令行运行全部 100 个确定性场景，并与基线对比：
 
 ```powershell
 cargo run --release -p harness-eval -- `
@@ -312,9 +315,9 @@ cargo run --release -p harness-eval -- `
 - 当前基线期望输出：
 
 ```text
-summary: passed=58/58 verification_rate=0.879 recovery_rate=1.000 avg_tool_calls=2.379 total_tool_calls=138 total_tool_failures=21
+summary: passed=100/100 verification_rate=0.930 recovery_rate=1.000 avg_tool_calls=2.710 total_tool_calls=271 total_tool_failures=38
 baseline: match (benchmarks/baseline.json)
-drift report: target/eval-drift.json (8 metric(s), 58 scenario(s))
+drift report: target/eval-drift.json (8 metric(s), 100 scenario(s))
 ```
 
 - 更新基线（会改写 `benchmarks/baseline.json`，仅在确认行为变更符合预期时使用）：
@@ -328,8 +331,12 @@ cargo run --release -p harness-eval -- --update-baseline benchmarks/baseline.jso
 评测场景覆盖：
 
 - 基础 18 场景：原始体、布尔、圆角、特征编辑重放与失败回滚、工程保存/加载/v1 迁移、导入工程重放、STEP 导出往返、拒绝导出的阻断、变换、撤销/重做、参数错误与注入故障恢复。
-- 扩展 32 场景：倒角 / 抽壳 / 楔形 / 阵列 / 镜像 / 扫掠的正向、编辑重放与参数恢复；按 `FeatureId` / 名称编辑与重命名；测量 / 拓扑 / 剖切查询及恢复；标准视图、截图及恢复；插件工具与参数恢复。
+- 扩展 35 场景：倒角 / 抽壳 / 楔形 / 阵列 / 镜像 / 扫掠的正向、编辑重放与参数恢复；按 `FeatureId` / 名称编辑与重命名；测量 / 拓扑 / 剖切查询及恢复；标准视图、截图及恢复；外部 STEP 导入后 iso/front 视图切换与截图及缺失路径恢复；`shaded_with_edges` / `wireframe` / `hidden_line` 显示模式切换；插件工具与参数恢复。
 - 会话存储 5 场景：归档/列表/恢复/删除往返、检查点清理失败与备份读取失败回滚、旧版单文件归档兼容与非法 id 守卫、FTS/短查询搜索与检查点元数据索引、在线备份与删除索引清理、备份列表校验与恢复/安全回滚/删除生命周期。
+- 外部 MCP stdio 3 场景：握手/工具发现与调用/确认审批/关闭清理、拒绝后不执行、非法参数错误恢复。
+- 参数化表达式 8 场景：表达式驱动特征绑定与动态重放、参数循环/绑定编辑/引用删除守卫、绑定错误恢复、v5 工程保存加载后参数重算、transform 向量分量绑定与向量编辑守卫、pattern `count` 整数绑定与小数拒绝、revolve `axis` 选择器绑定与非法/平面外轴回滚、sweep `steps` 小数错误 `floor()` 重试恢复。
+- 草图拉伸与旋转 17 场景：`extrude` 首特征与编辑重放、`extrude` 融合到活动模型、`revolve` 首特征与角度编辑重放、退化轮廓与非法旋转轴错误恢复、含 `revolve` 的 v5 工程保存重载、`extrude` 高度与 `revolve` `angle_deg` 参数绑定重放、带内孔拉伸与旋转、内孔编辑替换与清空、拉伸切除与求交、外轮廓外内孔错误恢复。
+- 高级草图 14 场景：约束求解（平行/垂直/长度/距离）与约束编辑重放、相切约束、约束尺寸参数绑定/编辑守卫/解绑、非相邻相切错误恢复、放样/放样编辑/带孔放样/非法截面顺序恢复、路径扫掠/折线路径编辑/路径扫掠约束绑定、约束与放样 v5 工程保存重载。
 
 ---
 
@@ -347,8 +354,8 @@ cargo run --release -p harness-eval -- --update-baseline benchmarks/baseline.jso
 - **单文件行数纪律**：自研 `.rs` / `.ts` / `.tsx` / `.css` 源文件保持 `< 800` 行；超过则按职责拆分子模块并在 `docs/design.md` 同步记录。
 - **中英文对齐**：新增界面文案必须同时更新 `web/src/i18n/en.ts` 与 `zh-CN.ts`（`MessageKey` 类型约束）；设计蓝图内容同步更新 `web/src/design/content.en.ts` 与 `content.zh-CN.ts`。
 - **无阻塞对话框**：前端禁止使用 `window.confirm` / `alert` 等原生阻塞弹窗，统一使用 `InlineConfirmBar` + `useInlineConfirm`。
-- **不自动生成测试程序/说明文档**：仓库约定不随意新增测试二进制或说明 MD；对已有 `docs/` 文档做必要同步。
-- **重构保持行为不变**：优先语义等价地拆分/迁移，保留初始化与错误文案；拆分后必须通过编译、前端构建、评测 `58/58` 与 `baseline: match`。
+- **文档与令牌同步**：功能或界面变更同步更新 `docs/`、应用内帮助/设计蓝图，以及 `.commandcode/design/` 下的设计系统令牌文档（`design-system.md` / `design-system.html`）。
+- **重构保持行为不变**：优先语义等价地拆分/迁移，保留初始化与错误文案；拆分后必须通过编译、前端构建、评测 `100/100` 与 `baseline: match`。
 - **验证命令汇总**：
 
 ```powershell

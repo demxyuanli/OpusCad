@@ -255,15 +255,22 @@ impl DocumentState {
     pub fn history(&self) -> Result<DocumentHistory, String> {
         let workspace = self.lock()?;
         let tab = workspace.active_tab()?;
-        let features = tab
-            .current
-            .as_ref()
+        let document = tab.current.as_ref();
+        let features = document
             .map(|document| document.history_entries())
+            .unwrap_or_default();
+        let parameters = document
+            .map(|document| document.parameter_infos())
+            .unwrap_or_default();
+        let bindings = document
+            .map(|document| document.bindings().to_vec())
             .unwrap_or_default();
         Ok(DocumentHistory {
             can_undo: !tab.undo.is_empty(),
             can_redo: !tab.redo.is_empty(),
             features,
+            parameters,
+            bindings,
         })
     }
 

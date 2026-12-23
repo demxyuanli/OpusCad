@@ -6,6 +6,8 @@ use occt_topo::shape_ops::transformed_copy;
 use serde::{Deserialize, Serialize};
 
 use crate::model::shape_from_spec;
+use crate::parameters::{ParameterBinding, ParameterDef, ParameterInfo};
+pub use crate::sketch::SketchConstraint;
 use crate::spec::{CadKind, CadSpec};
 
 mod edit;
@@ -13,12 +15,14 @@ mod ops;
 
 pub use ops::{build_mirror_transform, build_transform, is_identity_transform};
 pub(crate) use ops::{
-    validate_chamfer, validate_fillet, validate_multi_transform, validate_shell, validate_wedge,
+    normalize_constrained_profile, normalize_loft_sections, normalize_sketch_holes,
+    normalize_sketch_path, revolve_axis, sketch_plane, validate_chamfer, validate_extrude,
+    validate_fillet, validate_multi_transform, validate_revolve, validate_shell, validate_wedge,
 };
 
 pub const PROJECT_FORMAT: &str = "3dexplorer-cad-project";
-/// Current project format version (v3 adds stable feature ids/names and new feature types).
-pub const PROJECT_VERSION: u32 = 3;
+/// Current project format version (v5 adds sketch-driven extrude and revolve features).
+pub const PROJECT_VERSION: u32 = 5;
 pub const MIN_PROJECT_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,17 +84,23 @@ impl BooleanOp {
     }
 }
 
-/// Mirror plane through the kernel origin.
+/// Coordinate plane through the kernel origin shared by mirror and sketch features.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum MirrorPlane {
+pub enum Plane {
     Xy,
     Yz,
     Zx,
 }
 
-impl MirrorPlane {
-    pub const ALL: [MirrorPlane; 3] = [MirrorPlane::Xy, MirrorPlane::Yz, MirrorPlane::Zx];
+/// Mirror plane through the kernel origin.
+pub type MirrorPlane = Plane;
+
+/// Sketch plane through the kernel origin used by extrude and revolve features.
+pub type SketchPlane = Plane;
+
+impl Plane {
+    pub const ALL: [Plane; 3] = [Plane::Xy, Plane::Yz, Plane::Zx];
 
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -117,6 +127,15 @@ impl MirrorPlane {
         }
     }
 
+    /// Local sketch axes in order: `(u, v)` maps to these global axes.
+    pub fn axes(self) -> (RevolveAxis, RevolveAxis) {
+        match self {
+            Self::Xy => (RevolveAxis::X, RevolveAxis::Y),
+            Self::Yz => (RevolveAxis::Y, RevolveAxis::Z),
+            Self::Zx => (RevolveAxis::Z, RevolveAxis::X),
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Xy => "XY",
@@ -124,6 +143,61 @@ impl MirrorPlane {
             Self::Zx => "ZX",
         }
     }
+}
+
+/// Global coordinate axis through the kernel origin used as a revolution axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevolveAxis {
+    X,
+    Y,
+    Z,
+}
+
+impl RevolveAxis {
+    pub const ALL: [RevolveAxis; 3] = [RevolveAxis::X, RevolveAxis::Y, RevolveAxis::Z];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "x" | "x_axis" | "xaxis" => Some(Self::X),
+            "y" | "y_axis" | "yaxis" => Some(Self::Y),
+            "z" | "z_axis" | "zaxis" => Some(Self::Z),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Y => "y",
+            Self::Z => "z",
+        }
+    }
+
+    pub fn direction(self) -> [f64; 3] {
+        match self {
+            Self::X => [1.0, 0.0, 0.0],
+            Self::Y => [0.0, 1.0, 0.0],
+            Self::Z => [0.0, 0.0, 1.0],
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+        }
+    }
+}
+
+/// One sketch section of a loft feature, offset along the sketch plane normal.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LoftSection {
+    pub offset: f64,
+    pub profile: Vec<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<Vec<[f64; 2]>>,
 }
 
 /// Primitive operand placed in kernel coordinates before a boolean or transform.
@@ -218,6 +292,62 @@ pub enum Feature {
         translate: [f64; 3],
         rotate_deg: [f64; 3],
     },
+    Extrude {
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<Vec<[f64; 2]>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        constraints: Vec<SketchConstraint>,
+        #[serde(
+            default = "default_sketch_operation",
+            skip_serializing_if = "sketch_operation_is_fuse"
+        )]
+        operation: BooleanOp,
+        height: f64,
+    },
+    Revolve {
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<Vec<[f64; 2]>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        constraints: Vec<SketchConstraint>,
+        #[serde(
+            default = "default_sketch_operation",
+            skip_serializing_if = "sketch_operation_is_fuse"
+        )]
+        operation: BooleanOp,
+        axis: RevolveAxis,
+        angle_deg: f64,
+    },
+    Loft {
+        plane: Plane,
+        sections: Vec<LoftSection>,
+        #[serde(
+            default = "default_sketch_operation",
+            skip_serializing_if = "sketch_operation_is_fuse"
+        )]
+        operation: BooleanOp,
+        #[serde(default)]
+        ruled: bool,
+    },
+    PathSweep {
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<Vec<[f64; 2]>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        constraints: Vec<SketchConstraint>,
+        path: Vec<[f64; 2]>,
+        #[serde(
+            default = "default_sketch_operation",
+            skip_serializing_if = "sketch_operation_is_fuse"
+        )]
+        operation: BooleanOp,
+        #[serde(default)]
+        ruled: bool,
+    },
     Import {
         label: String,
         source: String,
@@ -242,6 +372,14 @@ fn default_wedge_ltx() -> f64 {
     2.0
 }
 
+fn default_sketch_operation() -> BooleanOp {
+    BooleanOp::Fuse
+}
+
+fn sketch_operation_is_fuse(operation: &BooleanOp) -> bool {
+    *operation == BooleanOp::Fuse
+}
+
 impl Feature {
     pub fn kind(&self) -> &'static str {
         match self {
@@ -255,12 +393,25 @@ impl Feature {
             Self::Pattern { .. } => "pattern",
             Self::Mirror { .. } => "mirror",
             Self::Sweep { .. } => "sweep",
+            Self::Extrude { .. } => "extrude",
+            Self::Revolve { .. } => "revolve",
+            Self::Loft { .. } => "loft",
+            Self::PathSweep { .. } => "path_sweep",
             Self::Import { .. } => "import",
         }
     }
 
     pub fn editable(&self) -> bool {
         !matches!(self, Self::Import { .. })
+    }
+
+    pub fn sketch_constraints(&self) -> Option<&[SketchConstraint]> {
+        match self {
+            Self::Extrude { constraints, .. }
+            | Self::Revolve { constraints, .. }
+            | Self::PathSweep { constraints, .. } => Some(constraints),
+            _ => None,
+        }
     }
 
     pub fn label(&self) -> String {
@@ -339,6 +490,102 @@ impl Feature {
                     rotate_deg[0], rotate_deg[1], rotate_deg[2]
                 )
             }
+            Self::Extrude {
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                height,
+            } => {
+                let mut text = format!(
+                    "Extrude {}-pt profile h={height:.2} on {}",
+                    profile.len(),
+                    plane.title()
+                );
+                if !holes.is_empty() {
+                    text.push_str(&format!(" with {} hole(s)", holes.len()));
+                }
+                if !constraints.is_empty() {
+                    text.push_str(&format!(" with {} constraint(s)", constraints.len()));
+                }
+                if *operation != BooleanOp::Fuse {
+                    text.push_str(&format!(" ({})", operation.as_str()));
+                }
+                text
+            }
+            Self::Revolve {
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                axis,
+                angle_deg,
+            } => {
+                let mut text = format!(
+                    "Revolve {}-pt profile {angle_deg:.1} deg around {} on {}",
+                    profile.len(),
+                    axis.title(),
+                    plane.title()
+                );
+                if !holes.is_empty() {
+                    text.push_str(&format!(" with {} hole(s)", holes.len()));
+                }
+                if !constraints.is_empty() {
+                    text.push_str(&format!(" with {} constraint(s)", constraints.len()));
+                }
+                if *operation != BooleanOp::Fuse {
+                    text.push_str(&format!(" ({})", operation.as_str()));
+                }
+                text
+            }
+            Self::Loft {
+                plane,
+                sections,
+                operation,
+                ..
+            } => {
+                let hole_count: usize = sections.iter().map(|section| section.holes.len()).sum();
+                let mut text = format!(
+                    "Loft {}-section profile on {}",
+                    sections.len(),
+                    plane.title()
+                );
+                if hole_count > 0 {
+                    text.push_str(&format!(" with {hole_count} hole(s)"));
+                }
+                if *operation != BooleanOp::Fuse {
+                    text.push_str(&format!(" ({})", operation.as_str()));
+                }
+                text
+            }
+            Self::PathSweep {
+                plane,
+                profile,
+                holes,
+                constraints,
+                path,
+                operation,
+                ..
+            } => {
+                let mut text = format!(
+                    "PathSweep {}-pt profile along {}-pt path on {}",
+                    profile.len(),
+                    path.len(),
+                    plane.title()
+                );
+                if !holes.is_empty() {
+                    text.push_str(&format!(" with {} hole(s)", holes.len()));
+                }
+                if !constraints.is_empty() {
+                    text.push_str(&format!(" with {} constraint(s)", constraints.len()));
+                }
+                if *operation != BooleanOp::Fuse {
+                    text.push_str(&format!(" ({})", operation.as_str()));
+                }
+                text
+            }
             Self::Import { label, .. } => format!("Import {label}"),
         }
     }
@@ -390,7 +637,23 @@ pub struct FeatureEdit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_original: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plane: Option<MirrorPlane>,
+    pub plane: Option<Plane>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Vec<[f64; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holes: Option<Vec<Vec<[f64; 2]>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis: Option<RevolveAxis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraints: Option<Vec<SketchConstraint>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sections: Option<Vec<LoftSection>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<Vec<[f64; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruled: Option<bool>,
 }
 
 impl FeatureEdit {
@@ -433,6 +696,14 @@ impl FeatureEdit {
         push("ltx", self.ltx.is_some());
         push("keep_original", self.keep_original.is_some());
         push("plane", self.plane.is_some());
+        push("profile", self.profile.is_some());
+        push("holes", self.holes.is_some());
+        push("axis", self.axis.is_some());
+        push("angle_deg", self.angle_deg.is_some());
+        push("constraints", self.constraints.is_some());
+        push("sections", self.sections.is_some());
+        push("path", self.path.is_some());
+        push("ruled", self.ruled.is_some());
         fields
     }
 }
@@ -457,6 +728,10 @@ pub struct DocumentHistory {
     pub can_undo: bool,
     pub can_redo: bool,
     pub features: Vec<HistoryFeature>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<ParameterInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<ParameterBinding>,
 }
 
 /// Stable identifier target used by feature tools.
@@ -480,6 +755,10 @@ pub struct ProjectFile {
     pub feature_names: Vec<Option<String>>,
     #[serde(default)]
     pub next_feature_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<ParameterDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<ParameterBinding>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

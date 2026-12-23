@@ -156,7 +156,38 @@ pub fn import_shape(path: &Path, format: Option<ImportFormat>) -> Result<Importe
     let file_name = path
         .file_stem()
         .and_then(|value| value.to_str())
-        .unwrap_or("imported");
+        .unwrap_or("imported")
+        .to_string();
+    // The kernel can panic on malformed or unsupported geometry; convert that
+    // into a tool error so callers never lose the in-flight operation.
+    let imported = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        read_imported_shape(path, path_text, &file_name, format)
+    }));
+    match imported {
+        Ok(result) => result,
+        Err(payload) => Err(format!(
+            "import of '{file_name}' failed: geometry kernel panicked: {}",
+            panic_message(payload.as_ref())
+        )),
+    }
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}
+
+fn read_imported_shape(
+    path: &Path,
+    path_text: &str,
+    file_name: &str,
+    format: ImportFormat,
+) -> Result<ImportedShape, String> {
     let (shape, kind, title, source, label) = match format {
         ImportFormat::Step => {
             let model = read_step_file(path_text)?;
@@ -218,4 +249,22 @@ pub fn import_shape(path: &Path, format: Option<ImportFormat>) -> Result<Importe
         edge_count,
         vertex_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `data/occ/T0M.stp` makes the kernel panic while reading; the import must
+    /// surface that as an error instead of unwinding into the caller.
+    #[test]
+    fn kernel_panic_does_not_escape_import() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/occ/T0M.stp");
+        if !path.is_file() {
+            eprintln!("fixture {} is missing; skipping", path.display());
+            return;
+        }
+        let result = std::panic::catch_unwind(|| import_shape(&path, Some(ImportFormat::Step)));
+        assert!(result.is_ok(), "import_shape must not panic");
+    }
 }

@@ -8,10 +8,11 @@ import {
   toSpecInput,
   type CadParams,
 } from "./cad";
+import DocumentParameters from "./DocumentParameters";
 import FeatureEditor from "./FeatureEditor";
 import { useI18n } from "./i18n";
 import { cadFieldLabel, cadModelLabel } from "./labels";
-import type { ViewportStatus } from "./types";
+import type { DocumentHistory, ViewportStatus } from "./types";
 
 type ParametersPanelProps = {
   status: ViewportStatus;
@@ -21,13 +22,19 @@ type ParametersPanelProps = {
 function ParametersPanel({ status, onError }: ParametersPanelProps) {
   const { t } = useI18n();
   const cad = status.cad;
-  const features = status.history.features;
+  const [overrideHistory, setOverrideHistory] = useState<DocumentHistory | null>(null);
+  const history = overrideHistory ?? status.history;
+  const features = history.features;
   const [kind, setKind] = useState("box");
   const [table, setTable] = useState<Record<string, CadParams>>(createParamTable);
   const [busy, setBusy] = useState(false);
   const timerRef = useRef<number | null>(null);
   const lastShapeRef = useRef("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setOverrideHistory(status.history);
+  }, [status.history]);
 
   useEffect(() => {
     if (!cad.active || !cad.kind) {
@@ -181,10 +188,18 @@ function ParametersPanel({ status, onError }: ParametersPanelProps) {
         </div>
       </div>
       <div className="params-right">
+        <DocumentParameters
+          history={history}
+          onUpdated={(response) => setOverrideHistory(response.history)}
+          onError={onError}
+        />
+        <div className="params-divider" />
         {selectedFeature ? (
           <FeatureEditor
             key={selectedFeature.index}
             feature={selectedFeature}
+            bindings={history.bindings ?? []}
+            onUpdated={(response) => setOverrideHistory(response.history)}
             onError={onError}
           />
         ) : (

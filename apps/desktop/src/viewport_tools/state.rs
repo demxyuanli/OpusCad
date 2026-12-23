@@ -42,6 +42,30 @@ pub(super) fn state_summary(tools: &ViewportTools) -> String {
                 lines.push(format!("  ... {} more feature(s)", history.features.len() - 40));
             }
         }
+        if !history.parameters.is_empty() {
+            let summary: Vec<String> = history
+                .parameters
+                .iter()
+                .map(|item| format!("{}={:.3} ({})", item.name, item.value, item.expression))
+                .collect();
+            lines.push(format!(
+                "document_parameters: {} [{}]",
+                history.parameters.len(),
+                summary.join(", ")
+            ));
+        }
+        if !history.bindings.is_empty() {
+            let summary: Vec<String> = history
+                .bindings
+                .iter()
+                .map(|item| format!("{}.{}={}", item.feature, item.parameter, item.expression))
+                .collect();
+            lines.push(format!(
+                "feature_bindings: {} [{}]",
+                history.bindings.len(),
+                summary.join(", ")
+            ));
+        }
     }
     if let Ok(guard) = tools.host.lock() {
         if let Some(host) = guard.as_ref() {

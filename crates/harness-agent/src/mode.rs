@@ -54,6 +54,7 @@ pub fn is_read_only_tool(canonical: &str) -> bool {
     matches!(
         canonical,
         "document_history"
+            | "parameter_list"
             | "query_measure"
             | "query_topology"
             | "query_section"
@@ -80,7 +81,12 @@ pub fn is_view_only_tool(canonical: &str) -> bool {
 pub fn is_ask_tool(canonical: &str) -> bool {
     matches!(
         canonical,
-        "document_history" | "query_measure" | "query_topology" | "query_section" | "viewport_capture"
+        "document_history"
+            | "parameter_list"
+            | "query_measure"
+            | "query_topology"
+            | "query_section"
+            | "viewport_capture"
     )
 }
 
@@ -121,11 +127,12 @@ pub fn prompt_requests_write(prompt: &str) -> bool {
     if lower.contains("how to") || prompt.contains("\u{5982}\u{4f55}") || prompt.contains("\u{600e}\u{4e48}") {
         return false;
     }
-    const ENGLISH_VERBS: [&str; 33] = [
+    const ENGLISH_VERBS: [&str; 37] = [
         "create", "build", "make", "model", "add", "cut", "fuse", "union", "subtract",
         "intersect", "chamfer", "fillet", "shell", "pattern", "mirror", "sweep", "transform",
         "move", "rotate", "translate", "import", "export", "save", "load", "undo", "redo",
-        "edit", "rename", "modify", "delete", "remove", "draw", "construct",
+        "edit", "rename", "modify", "delete", "remove", "draw", "construct", "bind", "loft",
+        "constraint", "constrain",
     ];
     let has_english_verb = lower
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
@@ -134,7 +141,7 @@ pub fn prompt_requests_write(prompt: &str) -> bool {
     if has_english_verb {
         return true;
     }
-    const CJK_VERBS: [&str; 28] = [
+    const CJK_VERBS: [&str; 31] = [
         "\u{521b}\u{5efa}",
         "\u{65b0}\u{5efa}",
         "\u{5efa}\u{6a21}",
@@ -153,6 +160,8 @@ pub fn prompt_requests_write(prompt: &str) -> bool {
         "\u{9635}\u{5217}",
         "\u{955c}\u{50cf}",
         "\u{626b}\u{63a0}",
+        "\u{653e}\u{6837}",
+        "\u{7ea6}\u{675f}",
         "\u{5408}\u{5e76}",
         "\u{6c42}\u{4ea4}",
         "\u{6253}\u{5b54}",
@@ -163,6 +172,7 @@ pub fn prompt_requests_write(prompt: &str) -> bool {
         "\u{4fdd}\u{5b58}",
         "\u{4fee}\u{6539}",
         "\u{7f16}\u{8f91}",
+        "\u{53c2}\u{6570}",
     ];
     if CJK_VERBS.iter().any(|verb| prompt.contains(verb)) {
         return true;

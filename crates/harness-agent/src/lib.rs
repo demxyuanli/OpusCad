@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! CAD agent loop: streaming provider turns, plans, tool calls, and sessions.
 
 pub mod context;
@@ -17,6 +18,7 @@ pub mod tool_args;
 pub mod tool_defs;
 pub mod tool_defs_extra;
 pub mod tool_geometry;
+pub mod tool_parameters;
 pub mod tool_query;
 pub mod tools;
 pub mod transcript;

@@ -589,6 +589,7 @@ function App() {
             prompt={prompt}
             sending={sending}
             activeCheckpoint={activeCheckpoint}
+            showFoot={timeline.length <= 1}
             onPromptChange={setPrompt}
             onSubmit={handleSubmit}
             onKeyDown={handleComposerKeyDown}

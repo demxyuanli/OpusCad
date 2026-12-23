@@ -1,13 +1,22 @@
 //! Geometry tool dispatch for primitives, booleans, and parametric features.
 
-use harness_cad::MirrorPlane;
+use harness_cad::{BooleanOp, MirrorPlane, Plane, RevolveAxis};
 use serde_json::Value;
 
 use crate::tool_args::{
-    build_output, parse_boolean_args, parse_fillet_args, read_count, read_edges, read_index_list,
-    read_number, read_string, read_vec3, spec_from_args, tool_kind,
+    build_output, parse_boolean_args, parse_fillet_args, read_count, read_deflection, read_edges,
+    read_index_list, read_loft_sections, read_number, read_optional_constraints, read_profile,
+    read_profiles, read_string, read_vec3, spec_from_args, tool_kind,
 };
 use crate::tools::{ToolExecutor, ToolOutcome};
+
+fn read_sketch_operation(args: &Value) -> Result<BooleanOp, String> {
+    match read_string(args, "operation")? {
+        Some(text) => BooleanOp::parse(&text)
+            .ok_or_else(|| format!("sketch operation must be fuse, cut, or common, got '{text}'")),
+        None => Ok(BooleanOp::Fuse),
+    }
+}
 
 fn fail(message: impl Into<String>) -> Option<ToolOutcome> {
     Some(ToolOutcome {
@@ -91,6 +100,195 @@ pub(crate) fn execute_geometry_tool(
                 ));
             }
             return build_outcome(executor.build_wedge(dx, dy, dz, ltx, deflection));
+        }
+        "geometry_extrude" => {
+            let plane_text = match read_string(args, "plane") {
+                Ok(Some(text)) => text,
+                Ok(None) => return fail("missing required string argument: plane"),
+                Err(err) => return fail(err),
+            };
+            let plane = match Plane::parse(&plane_text) {
+                Some(plane) => plane,
+                None => return fail(format!("sketch plane must be xy, yz, or zx, got '{plane_text}'")),
+            };
+            let profile = match read_profile(args, "profile") {
+                Ok(Some(profile)) => profile,
+                Ok(None) => return fail("missing required array argument: profile"),
+                Err(err) => return fail(err),
+            };
+            let height = match read_number(args, "height") {
+                Ok(Some(value)) => value,
+                Ok(None) => return fail("missing required number argument: height"),
+                Err(err) => return fail(err),
+            };
+            if !height.is_finite() || height <= 0.0 {
+                return fail(format!("extrude height must be positive, got {height}"));
+            }
+            let holes = match read_profiles(args, "holes") {
+                Ok(Some(holes)) => holes,
+                Ok(None) => Vec::new(),
+                Err(err) => return fail(err),
+            };
+            let constraints = match read_optional_constraints(args, "constraints") {
+                Ok(Some(constraints)) => constraints,
+                Ok(None) => Vec::new(),
+                Err(err) => return fail(err),
+            };
+            let operation = match read_sketch_operation(args) {
+                Ok(operation) => operation,
+                Err(err) => return fail(err),
+            };
+            let deflection = match read_deflection(args) {
+                Ok(value) => value,
+                Err(err) => return fail(err),
+            };
+            return build_outcome(executor.extrude(
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                height,
+                deflection,
+            ));
+        }
+        "geometry_revolve" => {
+            let plane_text = match read_string(args, "plane") {
+                Ok(Some(text)) => text,
+                Ok(None) => return fail("missing required string argument: plane"),
+                Err(err) => return fail(err),
+            };
+            let plane = match Plane::parse(&plane_text) {
+                Some(plane) => plane,
+                None => return fail(format!("sketch plane must be xy, yz, or zx, got '{plane_text}'")),
+            };
+            let profile = match read_profile(args, "profile") {
+                Ok(Some(profile)) => profile,
+                Ok(None) => return fail("missing required array argument: profile"),
+                Err(err) => return fail(err),
+            };
+            let axis_text = match read_string(args, "axis") {
+                Ok(Some(text)) => text,
+                Ok(None) => return fail("missing required string argument: axis"),
+                Err(err) => return fail(err),
+            };
+            let axis = match RevolveAxis::parse(&axis_text) {
+                Some(axis) => axis,
+                None => return fail(format!("revolve axis must be x, y, or z, got '{axis_text}'")),
+            };
+            let angle_deg = match read_number(args, "angle_deg") {
+                Ok(Some(value)) => value,
+                Ok(None) => 360.0,
+                Err(err) => return fail(err),
+            };
+            if !angle_deg.is_finite() || angle_deg <= 0.0 || angle_deg > 360.0 {
+                return fail(format!(
+                    "revolve angle_deg must be in (0, 360], got {angle_deg}"
+                ));
+            }
+            let holes = match read_profiles(args, "holes") {
+                Ok(Some(holes)) => holes,
+                Ok(None) => Vec::new(),
+                Err(err) => return fail(err),
+            };
+            let constraints = match read_optional_constraints(args, "constraints") {
+                Ok(Some(constraints)) => constraints,
+                Ok(None) => Vec::new(),
+                Err(err) => return fail(err),
+            };
+            let operation = match read_sketch_operation(args) {
+                Ok(operation) => operation,
+                Err(err) => return fail(err),
+            };
+            let deflection = match read_deflection(args) {
+                Ok(value) => value,
+                Err(err) => return fail(err),
+            };
+            return build_outcome(executor.revolve(
+                plane,
+                profile,
+                holes,
+                constraints,
+                operation,
+                axis,
+                angle_deg,
+                deflection,
+            ));
+        }
+        "geometry_loft" => {
+            let plane_text = match read_string(args, "plane") {
+                Ok(Some(text)) => text,
+                Ok(None) => return fail("missing required string argument: plane"),
+                Err(err) => return fail(err),
+            };
+            let plane = match Plane::parse(&plane_text) {
+                Some(plane) => plane,
+                None => return fail(format!("sketch plane must be xy, yz, or zx, got '{plane_text}'")),
+            };
+            let sections = match read_loft_sections(args, "sections") {
+                Ok(Some(sections)) => sections,
+                Ok(None) => return fail("missing required array argument: sections"),
+                Err(err) => return fail(err),
+            };
+            let operation = match read_sketch_operation(args) {
+                Ok(operation) => operation,
+                Err(err) => return fail(err),
+            };
+            let ruled = match crate::tool_args::read_bool(args, "ruled") {
+                Ok(value) => value.unwrap_or(false),
+                Err(err) => return fail(err),
+            };
+            let deflection = match read_deflection(args) {
+                Ok(value) => value,
+                Err(err) => return fail(err),
+            };
+            return build_outcome(executor.loft(plane, sections, operation, ruled, deflection));
+        }
+        "geometry_path_sweep" => {
+            let plane_text = match read_string(args, "plane") {
+                Ok(Some(text)) => text,
+                Ok(None) => return fail("missing required string argument: plane"),
+                Err(err) => return fail(err),
+            };
+            let plane = match Plane::parse(&plane_text) {
+                Some(plane) => plane,
+                None => return fail(format!("sketch plane must be xy, yz, or zx, got '{plane_text}'")),
+            };
+            let profile = match read_profile(args, "profile") {
+                Ok(Some(profile)) => profile,
+                Ok(None) => return fail("missing required array argument: profile"),
+                Err(err) => return fail(err),
+            };
+            let path = match read_profile(args, "path") {
+                Ok(Some(path)) => path,
+                Ok(None) => return fail("missing required array argument: path"),
+                Err(err) => return fail(err),
+            };
+            let holes = match read_profiles(args, "holes") {
+                Ok(Some(holes)) => holes,
+                Ok(None) => Vec::new(),
+                Err(err) => return fail(err),
+            };
+            let constraints = match read_optional_constraints(args, "constraints") {
+                Ok(Some(constraints)) => constraints,
+                Ok(None) => Vec::new(),
+                Err(err) => return fail(err),
+            };
+            let operation = match read_sketch_operation(args) {
+                Ok(operation) => operation,
+                Err(err) => return fail(err),
+            };
+            let ruled = match crate::tool_args::read_bool(args, "ruled") {
+                Ok(value) => value.unwrap_or(false),
+                Err(err) => return fail(err),
+            };
+            let deflection = match read_deflection(args) {
+                Ok(value) => value,
+                Err(err) => return fail(err),
+            };
+            return build_outcome(executor.path_sweep(
+                plane, profile, holes, constraints, path, operation, ruled, deflection,
+            ));
         }
         "geometry_boolean" => {
             let (op, operand) = match parse_boolean_args(args) {
