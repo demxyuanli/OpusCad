@@ -9,6 +9,7 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::cancel::CancelToken;
 use crate::config::{chat_completions_url, ProviderConfig};
 use crate::message::{ChatRequest, ChatResponse, StreamDelta, ToolCall};
 use crate::provider::ModelProvider;
@@ -109,18 +110,16 @@ impl OpenAiProvider {
         }
         Ok(response)
     }
-}
 
-impl ModelProvider for OpenAiProvider {
-    fn describe(&self) -> String {
-        format!("openai-compatible / {}", self.config.model.trim())
-    }
-
-    fn chat_stream(
+    fn chat_stream_inner(
         &self,
         request: &ChatRequest,
+        cancel: Option<&CancelToken>,
         on_delta: &mut dyn FnMut(StreamDelta) -> Result<(), String>,
     ) -> Result<ChatResponse, String> {
+        if let Some(token) = cancel {
+            token.check()?;
+        }
         let response = self.send_request(request)?;
         let content_type = response
             .headers()
@@ -129,16 +128,27 @@ impl ModelProvider for OpenAiProvider {
             .unwrap_or("")
             .to_ascii_lowercase();
         if content_type.contains("application/json") {
+            if let Some(token) = cancel {
+                token.check()?;
+            }
             let text = response
                 .text()
                 .map_err(|err| format!("failed to read provider response: {err}"))?;
-            return parse_non_stream(&text, on_delta);
+            return parse_non_stream(&text, &mut |delta| {
+                if let Some(token) = cancel {
+                    token.check()?;
+                }
+                on_delta(delta)
+            });
         }
 
         let mut accumulator = ToolCallAccumulator::default();
         let mut output = ChatResponse::default();
         let mut reader = BufReader::new(response);
         read_sse(&mut reader, &mut |event| {
+            if let Some(token) = cancel {
+                token.check()?;
+            }
             if event.event.as_deref() == Some("error") {
                 return Err(format!("provider stream error: {}", event.data));
             }
@@ -170,6 +180,9 @@ impl ModelProvider for OpenAiProvider {
             if let Some(text) = delta.get("content").and_then(|value| value.as_str()) {
                 if !text.is_empty() {
                     output.content.push_str(text);
+                    if let Some(token) = cancel {
+                        token.check()?;
+                    }
                     on_delta(StreamDelta::Text(text.to_string()))?;
                 }
             }
@@ -177,6 +190,9 @@ impl ModelProvider for OpenAiProvider {
                 if let Some(text) = delta.get(key).and_then(|value| value.as_str()) {
                     if !text.is_empty() {
                         output.reasoning.push_str(text);
+                        if let Some(token) = cancel {
+                            token.check()?;
+                        }
                         on_delta(StreamDelta::Reasoning(text.to_string()))?;
                     }
                 }
@@ -208,13 +224,42 @@ impl ModelProvider for OpenAiProvider {
                         arguments,
                     };
                     accumulator.apply(&delta);
+                    if let Some(token) = cancel {
+                        token.check()?;
+                    }
                     on_delta(delta)?;
                 }
             }
             Ok(())
         })?;
+        if let Some(token) = cancel {
+            token.check()?;
+        }
         output.tool_calls = accumulator.finish();
         Ok(output)
+    }
+}
+
+impl ModelProvider for OpenAiProvider {
+    fn describe(&self) -> String {
+        format!("openai-compatible / {}", self.config.model.trim())
+    }
+
+    fn chat_stream(
+        &self,
+        request: &ChatRequest,
+        on_delta: &mut dyn FnMut(StreamDelta) -> Result<(), String>,
+    ) -> Result<ChatResponse, String> {
+        self.chat_stream_inner(request, None, on_delta)
+    }
+
+    fn chat_stream_cancellable(
+        &self,
+        request: &ChatRequest,
+        cancel: &CancelToken,
+        on_delta: &mut dyn FnMut(StreamDelta) -> Result<(), String>,
+    ) -> Result<ChatResponse, String> {
+        self.chat_stream_inner(request, Some(cancel), on_delta)
     }
 }
 

@@ -26,6 +26,55 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
         }
         properties
     };
+    let point2 = || {
+        json!({
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 2,
+            "maxItems": 2,
+        })
+    };
+    let sketch_entity_schema = json!({
+        "type": "object",
+        "properties": {
+            "kind": { "type": "string", "enum": ["line", "arc", "circle", "spline"] },
+            "start": point2(),
+            "end": point2(),
+            "center": point2(),
+            "radius": { "type": "number", "exclusiveMinimum": 0 },
+            "start_deg": { "type": "number" },
+            "end_deg": { "type": "number" },
+            "segments": { "type": "integer", "minimum": 4, "maximum": 256 },
+            "points": { "type": "array", "minItems": 2, "maxItems": 64, "items": point2() },
+            "closed": { "type": "boolean" },
+        },
+        "required": ["kind"],
+        "additionalProperties": false,
+    });
+    let frame_schema = json!({
+        "type": "object",
+        "properties": {
+            "origin": vec3("Local frame origin in kernel coordinates."),
+            "u_axis": vec3("Local sketch X axis direction."),
+            "v_axis": vec3("Local sketch Y axis direction; must be perpendicular to u_axis."),
+        },
+        "required": ["origin", "u_axis", "v_axis"],
+        "additionalProperties": false,
+    });
+    let entities_schema = json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 64,
+        "items": sketch_entity_schema,
+        "description": "Sketch entities forming the closed outer loop (line/arc chains, a circle, or a closed spline). When present, resolves to profile points and overrides profile.",
+    });
+    let hole_entities_schema = json!({
+        "type": "array",
+        "maxItems": 16,
+        "items": { "type": "array", "minItems": 1, "maxItems": 64, "items": sketch_entity_schema },
+        "description": "Optional hole loops defined as entity arrays; overrides holes.",
+    });
+    let plane_offset = number("Optional offset along the resolved sketch plane normal; shifts the local frame origin before building.");
     vec![
         ToolDefinition {
             name: "geometry_build_wedge".to_string(),
@@ -81,10 +130,14 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
                         "items": constraint_schema(),
                         "description": "Optional sketch constraints solved on the outer profile before extrusion; indices are 0-based on the normalized profile.",
                     },
+                    "entities": entities_schema,
+                    "hole_entities": hole_entities_schema,
+                    "frame": frame_schema,
+                    "plane_offset": plane_offset.clone(),
                     "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the extruded solid with an active model; defaults to fuse. The first feature must use fuse." },
-                    "height": number("Extrusion distance along the sketch plane normal; must be positive."),
+                    "height": number("Extrusion distance along the resolved sketch plane normal; must be positive."),
                 })),
-                "required": ["plane", "profile", "height"],
+                "required": ["plane", "height"],
                 "additionalProperties": false,
             }),
         },
@@ -127,11 +180,15 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
                         "items": constraint_schema(),
                         "description": "Optional sketch constraints solved on the outer profile before revolution; indices are 0-based on the normalized profile.",
                     },
+                    "entities": entities_schema.clone(),
+                    "hole_entities": hole_entities_schema.clone(),
+                    "frame": frame_schema.clone(),
+                    "plane_offset": plane_offset.clone(),
                     "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the revolved solid with an active model; defaults to fuse. The first feature must use fuse." },
-                    "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Revolution axis lying on the sketch plane." },
+                    "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Revolution axis lying on the sketch plane; passes through the local frame origin when frame is provided." },
                     "angle_deg": number("Sweep angle in degrees in (0, 360]; defaults to 360."),
                 })),
-                "required": ["plane", "profile", "axis"],
+                "required": ["plane", "axis"],
                 "additionalProperties": false,
             }),
         },
@@ -149,6 +206,8 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
                         "items": loft_section_schema(),
                         "description": "Ordered loft sections with increasing offset along the plane normal.",
                     },
+                    "frame": frame_schema.clone(),
+                    "plane_offset": plane_offset.clone(),
                     "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the lofted solid with an active model; defaults to fuse. The first feature must use fuse." },
                     "ruled": { "type": "boolean", "description": "Use ruled surfaces between sections when true; defaults to false (smoothed loft)." },
                 })),
@@ -207,10 +266,21 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
                         "items": constraint_schema(),
                         "description": "Optional sketch constraints solved on the cross-section profile before sweeping.",
                     },
+                    "entities": entities_schema,
+                    "hole_entities": hole_entities_schema,
+                    "path_entities": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 64,
+                        "items": sketch_entity_schema,
+                        "description": "Open path entities (line/arc/open spline); overrides path.",
+                    },
+                    "frame": frame_schema,
+                    "plane_offset": plane_offset,
                     "operation": { "type": "string", "enum": ["fuse", "cut", "common"], "description": "How to combine the swept solid with an active model; defaults to fuse. The first feature must use fuse." },
                     "ruled": { "type": "boolean", "description": "Use ruled station transitions when true; defaults to false (smoothed sweep)." },
                 })),
-                "required": ["plane", "profile", "path"],
+                "required": ["plane"],
                 "additionalProperties": false,
             }),
         },
@@ -247,6 +317,32 @@ pub fn extra_tool_definitions() -> Vec<ToolDefinition> {
                     },
                 },
                 "required": ["thickness", "opening_faces"],
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "geometry_face_measure".to_string(),
+            description: "Measure one selected B-Rep face of the active model (area, centroid, bounding box, boundary edges). Targets either the interactive selection_id, an explicit 0-based face_id, or the current active viewport selection. Fails closed when the selection is missing or belongs to an older document revision.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "selection_id": { "type": "string", "description": "Selection id from the viewport selection context (sel:<document>:<revision>:<node>:<face>)." },
+                    "face_id": { "type": "integer", "minimum": 0, "description": "Explicit 0-based B-Rep face index; when omitted the active selection is used." },
+                },
+                "additionalProperties": false,
+            }),
+        },
+        ToolDefinition {
+            name: "geometry_face_shell".to_string(),
+            description: "Hollow the active solid by shelling it and opening exactly the selected face. Accepts the interactive selection_id, an explicit 0-based face_id, or the current active viewport selection; fails closed when the selection is missing or stale for the current document revision.".to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "selection_id": { "type": "string", "description": "Selection id from the viewport selection context." },
+                    "face_id": { "type": "integer", "minimum": 0, "description": "Explicit 0-based B-Rep face index; when omitted the active selection is used." },
+                    "thickness": number("Wall thickness; must be positive and finite."),
+                },
+                "required": ["thickness"],
                 "additionalProperties": false,
             }),
         },

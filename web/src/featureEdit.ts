@@ -3,10 +3,12 @@ import type {
   CadSpecDetail,
   FeatureDetail,
   FeatureEditInput,
+  LocalFrame,
   LoftSection,
   MirrorPlaneName,
   RevolveAxisName,
   SketchConstraint,
+  SketchEntity,
 } from "./types";
 
 export const BOOLEAN_OPERATIONS = [
@@ -48,7 +50,86 @@ export type FeatureEditForm = {
   pathText: string;
   sectionsText: string;
   ruled: boolean;
+  frameText: string;
+  entitiesText: string;
+  holeEntitiesText: string;
+  pathEntitiesText: string;
 };
+
+export function formatSketchEntities(entities: SketchEntity[] | undefined): string {
+  return entities && entities.length > 0 ? JSON.stringify(entities, null, 2) : "";
+}
+
+export function parseSketchEntities(text: string, label: string): SketchEntity[] {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return [];
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch (error) {
+    throw new Error(
+      `${label} must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(
+      `${label} must be a JSON array, e.g. [{"kind":"circle","center":[0,0],"radius":2}].`,
+    );
+  }
+  return value as SketchEntity[];
+}
+
+export function formatHoleEntities(loops: SketchEntity[][] | undefined): string {
+  return loops && loops.length > 0 ? JSON.stringify(loops, null, 2) : "";
+}
+
+export function parseHoleEntities(text: string): SketchEntity[][] {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return [];
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch (error) {
+    throw new Error(
+      `Hole entities must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(
+      'Hole entities must be a JSON array of entity loops, e.g. [[{"kind":"circle","center":[1,1],"radius":0.5}]].',
+    );
+  }
+  return value as SketchEntity[][];
+}
+
+export function formatLocalFrame(frame: LocalFrame | null | undefined): string {
+  return frame ? JSON.stringify(frame, null, 2) : "";
+}
+
+export function parseLocalFrame(text: string): LocalFrame | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch (error) {
+    throw new Error(
+      `Local frame must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(
+      'Local frame must be an object, e.g. {"origin":[0,0,5],"u_axis":[1,0,0],"v_axis":[0,1,0]}.',
+    );
+  }
+  return value as LocalFrame;
+}
 
 export function formatConstraints(constraints: SketchConstraint[] | undefined): string {
   return constraints && constraints.length > 0 ? JSON.stringify(constraints, null, 2) : "";
@@ -59,12 +140,18 @@ export function parseConstraints(text: string): SketchConstraint[] {
   if (!trimmed) {
     return [];
   }
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(trimmed);
-    return Array.isArray(value) ? (value as SketchConstraint[]) : [];
-  } catch {
-    return [];
+    value = JSON.parse(trimmed);
+  } catch (error) {
+    throw new Error(
+      `Constraints must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
+  if (!Array.isArray(value)) {
+    throw new Error('Constraints must be a JSON array, e.g. [{"kind":"length","edge":0,"value":4}].');
+  }
+  return value as SketchConstraint[];
 }
 
 export function formatSections(sections: LoftSection[]): string {
@@ -76,12 +163,18 @@ export function parseSections(text: string): LoftSection[] {
   if (!trimmed) {
     return [];
   }
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(trimmed);
-    return Array.isArray(value) ? (value as LoftSection[]) : [];
-  } catch {
-    return [];
+    value = JSON.parse(trimmed);
+  } catch (error) {
+    throw new Error(
+      `Sections must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
+  if (!Array.isArray(value)) {
+    throw new Error('Sections must be a JSON array, e.g. [{"offset":0,"profile":[[0,0],[2,0],[2,2],[0,2]]}].');
+  }
+  return value as LoftSection[];
 }
 
 export function formatProfile(profile: number[][]): string {
@@ -176,6 +269,10 @@ function baseForm(): FeatureEditForm {
     pathText: "0, 0; 4, 0",
     sectionsText: "",
     ruled: false,
+    frameText: "",
+    entitiesText: "",
+    holeEntitiesText: "",
+    pathEntitiesText: "",
   };
 }
 
@@ -241,6 +338,9 @@ export function initialFeatureForm(detail: FeatureDetail | null): FeatureEditFor
         constraintsText: formatConstraints(detail.constraints),
         sketchOperation: detail.operation ?? "fuse",
         extrudeHeight: detail.height,
+        frameText: formatLocalFrame(detail.frame),
+        entitiesText: formatSketchEntities(detail.entities),
+        holeEntitiesText: formatHoleEntities(detail.hole_entities),
       };
     case "revolve":
       return {
@@ -252,6 +352,9 @@ export function initialFeatureForm(detail: FeatureDetail | null): FeatureEditFor
         sketchOperation: detail.operation ?? "fuse",
         revolveAxis: detail.axis,
         angleDeg: detail.angle_deg,
+        frameText: formatLocalFrame(detail.frame),
+        entitiesText: formatSketchEntities(detail.entities),
+        holeEntitiesText: formatHoleEntities(detail.hole_entities),
       };
     case "loft":
       return {
@@ -260,6 +363,7 @@ export function initialFeatureForm(detail: FeatureDetail | null): FeatureEditFor
         sectionsText: formatSections(detail.sections),
         sketchOperation: detail.operation ?? "fuse",
         ruled: detail.ruled ?? false,
+        frameText: formatLocalFrame(detail.frame),
       };
     case "path_sweep":
       return {
@@ -271,6 +375,10 @@ export function initialFeatureForm(detail: FeatureDetail | null): FeatureEditFor
         pathText: formatProfile(detail.path),
         sketchOperation: detail.operation ?? "fuse",
         ruled: detail.ruled ?? false,
+        frameText: formatLocalFrame(detail.frame),
+        entitiesText: formatSketchEntities(detail.entities),
+        holeEntitiesText: formatHoleEntities(detail.hole_entities),
+        pathEntitiesText: formatSketchEntities(detail.path_entities),
       };
     case "pattern":
       return {
@@ -298,11 +406,21 @@ export function initialFeatureForm(detail: FeatureDetail | null): FeatureEditFor
 }
 
 function parseIndexList(text: string): number[] {
-  return text
+  const tokens = text
     .split(/[\s,]+/)
     .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-    .map((part) => Number(part));
+    .filter((part) => part.length > 0);
+  const indices: number[] = [];
+  for (const token of tokens) {
+    const value = Number(token);
+    if (!Number.isInteger(value) || value < 0) {
+      throw new Error(
+        `Edge/face indices must be non-negative whole numbers separated by commas; found "${token}".`,
+      );
+    }
+    indices.push(value);
+  }
+  return indices;
 }
 
 function specPatch(spec: CadSpecDetail): FeatureEditInput {
@@ -361,47 +479,79 @@ export function buildFeatureEdit(
         opening_faces: parseIndexList(form.openingFacesText),
       };
     case "wedge":
-      return { ...name, ...specPatch(form.spec), ...(form.distance > 0 ? { ltx: form.distance } : {}) };
-    case "extrude":
+      return {
+        ...name,
+        width: form.spec.width,
+        depth: form.spec.depth,
+        height: form.spec.height,
+        ...(form.distance > 0 ? { ltx: form.distance } : {}),
+      };
+    case "extrude": {
+      const entities = parseSketchEntities(form.entitiesText, "Sketch entities");
+      const holeEntities = parseHoleEntities(form.holeEntitiesText);
+      const frame = parseLocalFrame(form.frameText);
       return {
         ...name,
         plane: form.plane,
         profile: parseProfile(form.profileText),
         holes: parseProfiles(form.holesText),
         constraints: parseConstraints(form.constraintsText),
+        ...(entities.length > 0 ? { entities } : {}),
+        ...(holeEntities.length > 0 ? { hole_entities: holeEntities } : {}),
+        ...(frame ? { frame } : {}),
         operation: form.sketchOperation,
         height: form.extrudeHeight,
       };
-    case "revolve":
+    }
+    case "revolve": {
+      const entities = parseSketchEntities(form.entitiesText, "Sketch entities");
+      const holeEntities = parseHoleEntities(form.holeEntitiesText);
+      const frame = parseLocalFrame(form.frameText);
       return {
         ...name,
         plane: form.plane,
         profile: parseProfile(form.profileText),
         holes: parseProfiles(form.holesText),
         constraints: parseConstraints(form.constraintsText),
+        ...(entities.length > 0 ? { entities } : {}),
+        ...(holeEntities.length > 0 ? { hole_entities: holeEntities } : {}),
+        ...(frame ? { frame } : {}),
         operation: form.sketchOperation,
         axis: form.revolveAxis,
         angle_deg: form.angleDeg,
       };
-    case "loft":
+    }
+    case "loft": {
+      const frame = parseLocalFrame(form.frameText);
       return {
         ...name,
         plane: form.plane,
         sections: parseSections(form.sectionsText),
+        ...(frame ? { frame } : {}),
         operation: form.sketchOperation,
         ruled: form.ruled,
       };
-    case "path_sweep":
+    }
+    case "path_sweep": {
+      const entities = parseSketchEntities(form.entitiesText, "Sketch entities");
+      const holeEntities = parseHoleEntities(form.holeEntitiesText);
+      const pathEntities = parseSketchEntities(form.pathEntitiesText, "Path entities");
+      const frame = parseLocalFrame(form.frameText);
       return {
         ...name,
         plane: form.plane,
         profile: parseProfile(form.profileText),
         holes: parseProfiles(form.holesText),
         constraints: parseConstraints(form.constraintsText),
+        ...(entities.length > 0 ? { entities } : {}),
+        ...(holeEntities.length > 0 ? { hole_entities: holeEntities } : {}),
+        ...(pathEntities.length > 0 ? { path_entities: pathEntities } : {}),
+        ...(frame ? { frame } : {}),
         path: parseProfile(form.pathText),
         operation: form.sketchOperation,
         ruled: form.ruled,
       };
+    }
     case "pattern":
       return {
         ...name,
@@ -424,5 +574,14 @@ export function buildFeatureEdit(
       };
     case "import":
       return { ...name };
+  }
+}
+
+export function validateFeatureEdit(detail: FeatureDetail, form: FeatureEditForm): string | null {
+  try {
+    buildFeatureEdit(detail, form);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 }

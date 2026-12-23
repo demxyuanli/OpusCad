@@ -9,6 +9,15 @@ pub const REPORT_FORMAT: &str = "opuscad-eval-report";
 pub const LEGACY_REPORT_FORMAT: &str = "3dexplorer-eval-report";
 pub const REPORT_VERSION: u32 = 1;
 
+/// Explicit provenance tag for a visual capture produced by a scenario.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VisualTag {
+    pub render_mode: String,
+    pub reason: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Outcome of one benchmark scenario.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScenarioResult {
@@ -24,6 +33,8 @@ pub struct ScenarioResult {
     pub final_shape: String,
     pub final_volume: f64,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<VisualTag>,
 }
 
 /// Aggregate benchmark report written to JSON and returned to the UI.

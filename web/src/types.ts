@@ -65,6 +65,30 @@ export type LoftSection = {
   holes?: number[][][];
 };
 
+export type LocalFrame = {
+  origin: [number, number, number];
+  u_axis: [number, number, number];
+  v_axis: [number, number, number];
+};
+
+export type SketchEntity =
+  | { kind: "line"; start: [number, number]; end: [number, number] }
+  | {
+      kind: "arc";
+      center: [number, number];
+      radius: number;
+      start_deg: number;
+      end_deg: number;
+      segments?: number;
+    }
+  | { kind: "circle"; center: [number, number]; radius: number; segments?: number }
+  | {
+      kind: "spline";
+      points: [number, number][];
+      segments?: number;
+      closed?: boolean;
+    };
+
 export type FeatureDetail =
   | { op: "primitive"; spec: CadSpecDetail }
   | { op: "boolean"; operation: string; operand: BooleanOperandDetail }
@@ -83,6 +107,9 @@ export type FeatureDetail =
       profile: number[][];
       holes?: number[][][];
       constraints?: SketchConstraint[];
+      entities?: SketchEntity[];
+      hole_entities?: SketchEntity[][];
+      frame?: LocalFrame | null;
       operation?: string;
       height: number;
     }
@@ -92,6 +119,9 @@ export type FeatureDetail =
       profile: number[][];
       holes?: number[][][];
       constraints?: SketchConstraint[];
+      entities?: SketchEntity[];
+      hole_entities?: SketchEntity[][];
+      frame?: LocalFrame | null;
       operation?: string;
       axis: RevolveAxisName;
       angle_deg: number;
@@ -100,6 +130,7 @@ export type FeatureDetail =
       op: "loft";
       plane: MirrorPlaneName;
       sections: LoftSection[];
+      frame?: LocalFrame | null;
       operation?: string;
       ruled?: boolean;
     }
@@ -109,6 +140,10 @@ export type FeatureDetail =
       profile: number[][];
       holes?: number[][][];
       constraints?: SketchConstraint[];
+      entities?: SketchEntity[];
+      hole_entities?: SketchEntity[][];
+      path_entities?: SketchEntity[];
+      frame?: LocalFrame | null;
       path: number[][];
       operation?: string;
       ruled?: boolean;
@@ -186,6 +221,66 @@ export type VerificationReport = {
   checks: FeatureCheck[];
 };
 
+export type AssertionResult = {
+  kind: string;
+  name?: string | null;
+  expected: string;
+  actual: string;
+  passed: boolean;
+  detail: string;
+  expected_value?: number | null;
+  actual_value?: number | null;
+  unit?: string;
+  tolerance?: number | null;
+};
+
+export type IntentReport = {
+  configured: boolean;
+  passed: boolean;
+  task?: string | null;
+  assertions: AssertionResult[];
+};
+
+export type EvidenceMeasurement = {
+  name: string;
+  value: number;
+  unit: string;
+  expected?: number | null;
+  tolerance?: number | null;
+  method: string;
+};
+
+export type EvidenceTarget = {
+  kind: string;
+  selection_id?: string;
+  node_id?: string;
+  face_id: number;
+  feature_id?: string;
+  point?: [number, number, number] | null;
+  normal?: [number, number, number] | null;
+  document_id?: string;
+  revision_id: number;
+};
+
+export type EvidenceBundle = {
+  format_version: number;
+  id: string;
+  session_id: string;
+  tab_id: string;
+  document_id: string;
+  revision_id: number;
+  unit: string;
+  source: "stored" | "recomputed" | string;
+  geometry: VerificationReport;
+  intent?: IntentReport | null;
+  measurements: EvidenceMeasurement[];
+  target?: EvidenceTarget | null;
+  model_version: string;
+  tool_versions: string[];
+  kernel_version: string;
+  created_at: number;
+};
+
 export type FeatureEditInput = {
   name?: string;
   operation?: string;
@@ -217,6 +312,10 @@ export type FeatureEditInput = {
   sections?: LoftSection[];
   path?: [number, number][];
   ruled?: boolean;
+  entities?: SketchEntity[];
+  hole_entities?: SketchEntity[][];
+  path_entities?: SketchEntity[];
+  frame?: LocalFrame;
 };
 
 export type FeatureEditResponse = {
@@ -237,11 +336,50 @@ export type DocumentTabInfo = {
   feature_count: number;
   can_undo: boolean;
   can_redo: boolean;
+  dirty: boolean;
 };
 
 export type DocumentWorkspace = {
   active_id: number;
   tabs: DocumentTabInfo[];
+};
+
+export type ImportModelResponse = {
+  workspace: DocumentWorkspace;
+  history: DocumentHistory;
+  import: ImportTaskState;
+};
+
+export type ExportFileResult = {
+  format: string;
+  file: string;
+  relative_path: string;
+  bytes: number;
+};
+
+export type ImportTaskState = {
+  active: boolean;
+  state: string;
+  stage: string;
+  progress: number;
+  message: string;
+  source: string;
+  started_at_ms: number;
+  updated_at_ms: number;
+  deadline_ms: number;
+  error?: string | null;
+};
+
+export type SelectionTarget = {
+  kind: string;
+  selection_id: string;
+  node_id: string;
+  face_id: number;
+  point: [number, number, number];
+  normal: [number, number, number];
+  feature_id?: string | null;
+  document_id: string;
+  revision_id: number;
 };
 
 export type ViewportStatus = {
@@ -257,9 +395,12 @@ export type ViewportStatus = {
   scene_source: string;
   display_mode: string;
   selection: string;
+  selection_target?: SelectionTarget | null;
   cad: CadStatus;
   history: DocumentHistory;
   workspace: DocumentWorkspace;
+  evidence?: EvidenceBundle | null;
+  import?: ImportTaskState;
   error: string | null;
 };
 
@@ -276,6 +417,11 @@ export type PlanStep = {
   id: number;
   label: string;
   status: string;
+  tool?: string;
+  args?: string;
+  target?: string;
+  impact?: string;
+  risk?: string;
 };
 
 export type TimelineEntry = {
@@ -293,6 +439,9 @@ export type TimelineEntry = {
   risk: string;
   steps: PlanStep[];
   checkpoint: string;
+  document_id?: string;
+  revision_id?: number;
+  evidence?: EvidenceBundle | null;
 };
 
 export type SandboxFile = {
@@ -333,6 +482,9 @@ export type PendingPlan = {
   content: string;
   reasoning: string;
   calls: { id: string; name: string; arguments: string; index: number }[];
+  tab_id?: string;
+  document_id?: string;
+  expected_revision?: number;
 };
 
 export type CheckpointInfo = {
@@ -341,6 +493,10 @@ export type CheckpointInfo = {
   label: string;
   timeline_len: number;
   history_len: number;
+  tab_id?: string;
+  document_id?: string;
+  revision_id?: number;
+  status?: string;
 };
 
 export type HarnessSnapshot = {
@@ -352,9 +508,41 @@ export type HarnessSnapshot = {
   tools: ToolDescriptor[];
   runtime: RuntimeInfo;
   busy: boolean;
+  task_state?: string;
   pending_plan: PendingPlan | null;
   checkpoints: CheckpointInfo[];
   last_capture: string | null;
+};
+
+export type EgressPolicy = {
+  include_document_summary: boolean;
+  include_feature_list: boolean;
+  include_parameters: boolean;
+  include_file_list: boolean;
+  include_screenshots: boolean;
+  include_selection: boolean;
+  redact_paths: boolean;
+  redact_emails: boolean;
+};
+
+export type EgressSection = {
+  id: string;
+  label: string;
+  included: boolean;
+  item_count: number;
+  items: string[];
+};
+
+export type EgressManifest = {
+  format_version: number;
+  generated_at: number;
+  provider_mode: string;
+  endpoint: string;
+  network: boolean;
+  policy: EgressPolicy;
+  redaction_rules: string[];
+  sections: EgressSection[];
+  total_items: number;
 };
 
 export type PublicProviderConfig = {
@@ -366,6 +554,7 @@ export type PublicProviderConfig = {
   timeout_secs: number;
   max_iterations: number;
   confirm_risky_tools: boolean;
+  egress: EgressPolicy;
   api_key_set: boolean;
   api_key_hint: string;
   endpoint: string;
@@ -383,6 +572,7 @@ export type ProviderConfigInput = {
   timeout_secs: number;
   max_iterations: number;
   confirm_risky_tools: boolean;
+  egress: EgressPolicy;
 };
 
 export type ProviderProbe = {
@@ -472,6 +662,13 @@ export type SessionHistory = {
   directory: string;
 };
 
+export type VisualTag = {
+  render_mode: string;
+  reason: string;
+  width: number;
+  height: number;
+};
+
 export type ScenarioResult = {
   id: string;
   title: string;
@@ -485,6 +682,7 @@ export type ScenarioResult = {
   final_shape: string;
   final_volume: number;
   error: string | null;
+  visual?: VisualTag | null;
 };
 
 export type BenchmarkReport = {
@@ -558,6 +756,7 @@ export const EMPTY_STATUS: ViewportStatus = {
   scene_source: "examples/pbr_scene.rs",
   display_mode: "shaded_with_edges",
   selection: "",
+  selection_target: null,
   cad: {
     active: false,
     kind: "",
@@ -580,6 +779,7 @@ export const EMPTY_STATUS: ViewportStatus = {
     hole_radius: 0,
     error: null,
   },
+  evidence: null,
   history: {
     can_undo: false,
     can_redo: false,

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use harness_cad::CadBuild;
+use harness_cad::{CadBuild, SelectionTarget};
 use rc3d_core::DisplayMode;
 use winit::event_loop::EventLoopProxy;
 
@@ -42,7 +42,9 @@ pub struct ViewportStatus {
     pub scene_source: String,
     pub display_mode: String,
     pub selection: String,
+    pub selection_target: Option<SelectionTarget>,
     pub cad: CadStatus,
+    pub refinement: crate::cad_refine::RefinementMetricsSnapshot,
     pub error: Option<String>,
 }
 
@@ -99,7 +101,11 @@ struct SharedStatus {
     scene_source: Mutex<String>,
     display_mode: Mutex<String>,
     selection: Mutex<String>,
+    selection_target: Mutex<Option<SelectionTarget>>,
     cad: Mutex<CadStatus>,
+    applied_document_id: Mutex<String>,
+    applied_revision: AtomicU64,
+    refinement: Arc<crate::cad_refine::RefinementMetrics>,
     error: Mutex<Option<String>>,
 }
 
@@ -117,7 +123,11 @@ impl SharedStatus {
             scene_source: Mutex::new(SceneId::PbrShowcase.source().to_string()),
             display_mode: Mutex::new(String::new()),
             selection: Mutex::new(String::new()),
+            selection_target: Mutex::new(None),
             cad: Mutex::new(CadStatus::default()),
+            applied_document_id: Mutex::new(String::new()),
+            applied_revision: AtomicU64::new(0),
+            refinement: Arc::new(crate::cad_refine::RefinementMetrics::default()),
             error: Mutex::new(None),
         }
     }
@@ -188,11 +198,47 @@ impl ViewportHost {
     }
 
     pub fn set_cad_build(&self, build: Arc<CadBuild>) -> Result<(), String> {
-        self.send(UserEvent::SetCadBuild(build))
+        let expected = if build.document_id.is_empty() {
+            None
+        } else {
+            Some((build.document_id.clone(), build.revision_id))
+        };
+        let (tx, rx) = mpsc::channel();
+        self.send(UserEvent::SetCadBuild {
+            build,
+            reply: tx,
+        })?;
+        self.wait_until_ready(Duration::from_secs(5))?;
+        let applied = await_publish_ack(rx, Duration::from_secs(5), &|| self.last_error())?;
+        if let Some((expected_id, expected_revision)) = expected {
+            if applied.document_id != expected_id || applied.revision_id != expected_revision {
+                return Err(format!(
+                    "viewport ACK revision mismatch: expected {expected_id}@{expected_revision}, applied {}@{}",
+                    applied.document_id, applied.revision_id
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn clear_cad(&self) -> Result<(), String> {
         self.send(UserEvent::ClearCad)
+    }
+
+    pub fn selection_target(&self) -> Option<SelectionTarget> {
+        self.shared
+            .selection_target
+            .lock()
+            .ok()
+            .and_then(|value| value.clone())
+    }
+
+    pub fn clear_selection(&self) -> Result<(), String> {
+        set_string(&self.shared.selection, "");
+        if let Ok(mut slot) = self.shared.selection_target.lock() {
+            *slot = None;
+        }
+        self.send(UserEvent::ClearSelection)
     }
 
     pub fn set_display_mode(&self, mode: DisplayMode) -> Result<(), String> {
@@ -244,12 +290,19 @@ impl ViewportHost {
             scene_source: lock_string(&self.shared.scene_source),
             display_mode: lock_string(&self.shared.display_mode),
             selection: lock_string(&self.shared.selection),
+            selection_target: self
+                .shared
+                .selection_target
+                .lock()
+                .ok()
+                .and_then(|value| value.clone()),
             cad: self
                 .shared
                 .cad
                 .lock()
                 .map(|value| value.clone())
                 .unwrap_or_default(),
+            refinement: self.shared.refinement.snapshot(),
             error: self.last_error(),
         }
     }
@@ -303,5 +356,65 @@ impl ViewportHost {
 impl Drop for ViewportHost {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PublishedRevision {
+    pub document_id: String,
+    pub revision_id: u64,
+}
+
+fn await_publish_ack(
+    rx: mpsc::Receiver<Result<PublishedRevision, String>>,
+    timeout: Duration,
+    last_error: &dyn Fn() -> Option<String>,
+) -> Result<PublishedRevision, String> {
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => Err("viewport publish timed out".to_string()),
+        Err(RecvTimeoutError::Disconnected) => Err(last_error()
+            .unwrap_or_else(|| "viewport render thread stopped during publish".to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publish_ack_success_and_engine_failure() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(PublishedRevision {
+            document_id: "doc-1".to_string(),
+            revision_id: 2,
+        }))
+        .unwrap();
+        let applied = await_publish_ack(rx, Duration::from_millis(50), &|| None).unwrap();
+        assert_eq!(applied.revision_id, 2);
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(Err("viewport engine is not ready".to_string())).unwrap();
+        assert_eq!(
+            await_publish_ack(rx, Duration::from_millis(50), &|| None).unwrap_err(),
+            "viewport engine is not ready"
+        );
+    }
+
+    #[test]
+    fn publish_ack_timeout_does_not_report_success() {
+        let (_tx, rx) = mpsc::channel();
+        let err = await_publish_ack(rx, Duration::from_millis(10), &|| None).unwrap_err();
+        assert!(err.contains("timed out"));
+    }
+
+    #[test]
+    fn publish_ack_disconnected_uses_last_error() {
+        let (tx, rx) = mpsc::channel::<Result<PublishedRevision, String>>();
+        drop(tx);
+        let err =
+            await_publish_ack(rx, Duration::from_millis(50), &|| Some("render thread died".to_string()))
+                .unwrap_err();
+        assert!(err.contains("render thread died"));
     }
 }

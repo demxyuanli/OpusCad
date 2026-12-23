@@ -44,6 +44,18 @@ function readKeyValues(output: string): Map<string, string> {
   return values;
 }
 
+export type ToolEnvelopeEvidence = {
+  id?: string;
+  document_id?: string;
+  revision_id?: number;
+  unit?: string;
+  source?: string;
+  geometry_passed?: boolean;
+  intent_configured?: boolean;
+  intent_passed?: boolean;
+  created_at?: number;
+};
+
 export type ToolEnvelope = {
   version: number;
   tool: string;
@@ -54,6 +66,11 @@ export type ToolEnvelope = {
   hints: string[];
   docs: string[];
   checkpoint: string;
+  document_id?: string;
+  revision_id?: number;
+  unit?: string;
+  evidence_id?: string;
+  evidence?: ToolEnvelopeEvidence | null;
 };
 
 export function parseToolEnvelope(output: string): ToolEnvelope | null {
@@ -82,6 +99,14 @@ export function parseToolEnvelope(output: string): ToolEnvelope | null {
       hints: Array.isArray(parsed.hints) ? parsed.hints.map(String) : [],
       docs: Array.isArray(parsed.docs) ? parsed.docs.map(String) : [],
       checkpoint: typeof parsed.checkpoint === "string" ? parsed.checkpoint : "",
+      document_id: typeof parsed.document_id === "string" ? parsed.document_id : undefined,
+      revision_id: typeof parsed.revision_id === "number" ? parsed.revision_id : undefined,
+      unit: typeof parsed.unit === "string" ? parsed.unit : undefined,
+      evidence_id: typeof parsed.evidence_id === "string" ? parsed.evidence_id : undefined,
+      evidence:
+        parsed.evidence && typeof parsed.evidence === "object"
+          ? (parsed.evidence as ToolEnvelopeEvidence)
+          : null,
     };
   } catch {
     return null;

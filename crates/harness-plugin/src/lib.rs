@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 mod mcp;
 
 pub use mcp::{
-    serve_stdio_echo, McpServerConfig, DEFAULT_MCP_TIMEOUT_MS, LEGACY_MCP_SERVER_FORMAT,
-    MCP_PROTOCOL_VERSION, MCP_SERVER_FORMAT,
+    serve_stdio_echo, McpCapabilities, McpServerConfig, DEFAULT_MCP_TIMEOUT_MS,
+    LEGACY_MCP_SERVER_FORMAT, MCP_PROTOCOL_VERSION, MCP_SERVER_FORMAT,
 };
 pub(crate) use mcp::McpClient;
 
@@ -53,6 +53,8 @@ pub struct PluginManifest {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
+    pub capabilities: PluginCapabilities,
+    #[serde(default)]
     pub tools: Vec<PluginToolSpec>,
 }
 
@@ -62,6 +64,20 @@ fn default_format() -> String {
 
 fn default_version() -> u32 {
     PLUGIN_VERSION
+}
+
+/// Capability declarations for in-process tool plugins. The host grants only
+/// pure in-process tools by default; any process, network, or filesystem
+/// capability must be explicitly declared and is rejected unless approved by
+/// host policy.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PluginCapabilities {
+    #[serde(default)]
+    pub process: bool,
+    #[serde(default)]
+    pub network: bool,
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 /// Flat tool descriptor exposed to the agent loop.
@@ -99,6 +115,7 @@ impl PluginRegistry {
         if manifest.name.trim().is_empty() {
             return Err("plugin manifest name must not be empty".to_string());
         }
+        validate_plugin_capabilities(&manifest.name, &manifest.capabilities)?;
         for tool in &manifest.tools {
             let canonical = normalize_plugin_tool_name(&tool.name);
             if canonical.is_empty() {
@@ -377,6 +394,36 @@ pub fn manifest_from_mcp_tools(server: &str, tools: &[Value]) -> Result<PluginMa
         name: server.to_string(),
         version: PLUGIN_VERSION,
         description: format!("MCP bridge tools from {server}"),
+        capabilities: PluginCapabilities::default(),
         tools: specs,
     })
+}
+
+fn validate_plugin_capabilities(
+    name: &str,
+    capabilities: &PluginCapabilities,
+) -> Result<(), String> {
+    if capabilities.process {
+        return Err(format!(
+            "plugin '{name}' requests process capability that is not granted by host policy"
+        ));
+    }
+    if capabilities.network {
+        return Err(format!(
+            "plugin '{name}' requests network capability that is not granted by host policy"
+        ));
+    }
+    for path in &capabilities.files {
+        if path.trim().is_empty() {
+            return Err(format!(
+                "plugin '{name}' declares an empty filesystem capability path"
+            ));
+        }
+    }
+    if !capabilities.files.is_empty() {
+        return Err(format!(
+            "plugin '{name}' requests filesystem capability that is not granted by host policy"
+        ));
+    }
+    Ok(())
 }

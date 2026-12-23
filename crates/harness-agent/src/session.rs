@@ -4,6 +4,7 @@ use harness_ai::ToolCall;
 use serde::{Deserialize, Serialize};
 
 use crate::mode::AgentMode;
+use crate::task_state::TaskState;
 
 const DEFAULT_TITLE: &str = "New session";
 
@@ -15,6 +16,12 @@ pub struct PendingPlan {
     #[serde(default)]
     pub reasoning: String,
     pub calls: Vec<ToolCall>,
+    #[serde(default)]
+    pub tab_id: String,
+    #[serde(default)]
+    pub document_id: String,
+    #[serde(default)]
+    pub expected_revision: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -24,13 +31,31 @@ pub struct CheckpointInfo {
     pub label: String,
     pub timeline_len: usize,
     pub history_len: usize,
+    #[serde(default)]
+    pub tab_id: String,
+    #[serde(default)]
+    pub document_id: String,
+    #[serde(default)]
+    pub revision_id: u64,
+    #[serde(default)]
+    pub status: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct PlanStep {
     pub id: u32,
     pub label: String,
     pub status: String,
+    #[serde(default)]
+    pub tool: String,
+    #[serde(default)]
+    pub args: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub impact: String,
+    #[serde(default)]
+    pub risk: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -53,6 +78,12 @@ pub struct TimelineEntry {
     pub steps: Vec<PlanStep>,
     #[serde(default)]
     pub checkpoint: String,
+    #[serde(default)]
+    pub document_id: String,
+    #[serde(default)]
+    pub revision_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<harness_cad::EvidenceBundle>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -85,6 +116,8 @@ pub struct HarnessSnapshot {
     pub runtime: RuntimeInfo,
     pub busy: bool,
     #[serde(default)]
+    pub task_state: TaskState,
+    #[serde(default)]
     pub pending_plan: Option<PendingPlan>,
     #[serde(default)]
     pub checkpoints: Vec<CheckpointInfo>,
@@ -112,6 +145,7 @@ impl HarnessSnapshot {
                 sessions: "sandbox/sessions/sessions.db (SQLite)".to_string(),
             },
             busy: false,
+            task_state: TaskState::Idle,
             pending_plan: None,
             checkpoints: Vec::new(),
             last_capture: None,
@@ -128,21 +162,117 @@ impl HarnessSnapshot {
         snapshot
     }
 
-    /// Repair derived state after loading a persisted snapshot.
+    /// Repair derived state after loading a persisted snapshot. Any in-flight
+    /// tool, plan, or approval from a previous process is finalized so the
+    /// restored session never shows a permanent busy spinner or a clickable
+    /// approval that no thread can resolve.
     pub fn normalize(&mut self) {
         let max_id = self.timeline.iter().map(|entry| entry.id).max().unwrap_or(0);
         if self.next_id <= max_id {
             self.next_id = max_id + 1;
         }
-        self.busy = false;
+        let was_running = self.busy || self.task_state.is_active();
+        let mut had_in_flight = false;
         if let Some(plan) = self.pending_plan.take() {
+            had_in_flight = true;
             for entry in &mut self.timeline {
                 if entry.kind == "plan" && entry.status == "pending" {
-                    entry.status = "error".to_string();
+                    entry.status = "expired".to_string();
+                    for step in &mut entry.steps {
+                        if matches!(step.status.as_str(), "running" | "pending") {
+                            step.status = "expired".to_string();
+                        }
+                    }
                     entry.body = format!(
-                        "Plan from checkpoint {} was pending when saved; resend the request.",
+                        "Plan from checkpoint {} expired because the session was interrupted; resend the request.",
                         plan.checkpoint
                     );
+                }
+            }
+        }
+        for entry in &mut self.timeline {
+            if entry.kind == "tool" {
+                if entry.approval_id != 0 && entry.status == "pending" {
+                    entry.status = "expired".to_string();
+                    entry.meta = "expired".to_string();
+                    entry.output =
+                        "Approval expired because the session was interrupted before a decision was made."
+                            .to_string();
+                    entry.approval_id = 0;
+                    had_in_flight = true;
+                } else if matches!(entry.status.as_str(), "running" | "pending") {
+                    entry.status = "interrupted".to_string();
+                    entry.meta = "interrupted".to_string();
+                    if entry.output.trim().is_empty() || entry.output == "Executing tool..." {
+                        entry.output = "Interrupted when the previous session ended.".to_string();
+                    }
+                    entry.approval_id = 0;
+                    had_in_flight = true;
+                }
+            } else if entry.kind == "plan" && matches!(entry.status.as_str(), "running" | "pending") {
+                entry.status = "interrupted".to_string();
+                had_in_flight = true;
+                for step in &mut entry.steps {
+                    if matches!(step.status.as_str(), "running" | "pending") {
+                        step.status = "interrupted".to_string();
+                    }
+                }
+            }
+        }
+        self.busy = false;
+        for checkpoint in &mut self.checkpoints {
+            if checkpoint.status.is_empty() {
+                checkpoint.status = "saved".to_string();
+            } else if checkpoint.status == "restoring" {
+                checkpoint.status = "failed".to_string();
+            }
+        }
+        if was_running || had_in_flight {
+            self.task_state = TaskState::Interrupted;
+        } else if self.task_state.is_active() {
+            self.task_state = TaskState::Interrupted;
+        }
+        self.busy = false;
+    }
+
+    /// Claim ownership of a new long task. Refuses to overwrite an active or
+    /// terminal task until callers explicitly begin the next task.
+    pub fn begin_task(&mut self, state: TaskState) -> bool {
+        if self.busy || self.task_state.is_active() {
+            return false;
+        }
+        self.busy = true;
+        self.task_state = state;
+        true
+    }
+
+    /// Converge a task to a terminal state. Terminal state wins: once a
+    /// watchdog or cancellation path has finalized the task, later late
+    /// writers cannot reopen or overwrite it.
+    pub fn finish_task(&mut self, terminal: TaskState) -> bool {
+        self.busy = false;
+        if !terminal.is_terminal() || self.task_state.is_terminal() {
+            return false;
+        }
+        self.task_state = terminal;
+        true
+    }
+
+    pub fn settle_in_flight(&mut self, status: &str, detail: &str) {
+        for entry in &mut self.timeline {
+            let in_flight = matches!(entry.kind.as_str(), "tool" | "plan")
+                && matches!(entry.status.as_str(), "running" | "pending");
+            if in_flight {
+                entry.status = status.to_string();
+                entry.meta = status.to_string();
+                if entry.output.trim().is_empty() || entry.output == "Executing tool..." {
+                    entry.output = detail.to_string();
+                }
+                entry.approval_id = 0;
+                for step in &mut entry.steps {
+                    if matches!(step.status.as_str(), "running" | "pending") {
+                        step.status = status.to_string();
+                    }
                 }
             }
         }
@@ -199,6 +329,8 @@ impl HarnessSnapshot {
         if let Some(entry) = self.timeline.iter_mut().find(|item| item.id == plan_id) {
             entry.status = if steps.iter().any(|step| step.status == "error") {
                 "error".to_string()
+            } else if steps.iter().any(|step| step.status == "cancelled") {
+                "cancelled".to_string()
             } else if steps
                 .iter()
                 .any(|step| step.status == "running" || step.status == "pending")
@@ -267,6 +399,79 @@ impl HarnessSnapshot {
 impl Default for HarnessSnapshot {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_clears_ghost_running_approval_and_plan_state() {
+        let mut snapshot = HarnessSnapshot::new();
+        snapshot.busy = true;
+        snapshot.task_state = TaskState::Running;
+        snapshot.pending_plan = Some(PendingPlan {
+            checkpoint: "CP-01".to_string(),
+            plan_id: 2,
+            content: "plan".to_string(),
+            reasoning: String::new(),
+            calls: Vec::new(),
+            ..Default::default()
+        });
+        snapshot.push_entry(TimelineEntry {
+            kind: "tool".to_string(),
+            status: "running".to_string(),
+            meta: "running".to_string(),
+            output: "Executing tool...".to_string(),
+            ..Default::default()
+        });
+        snapshot.push_entry(TimelineEntry {
+            kind: "tool".to_string(),
+            status: "pending".to_string(),
+            meta: "awaiting approval".to_string(),
+            approval_id: 3,
+            ..Default::default()
+        });
+        snapshot.push_entry(TimelineEntry {
+            kind: "plan".to_string(),
+            status: "pending".to_string(),
+            steps: vec![
+                PlanStep {
+                    id: 1,
+                    label: "one".to_string(),
+                    status: "running".to_string(),
+                    ..Default::default()
+                },
+                PlanStep {
+                    id: 2,
+                    label: "two".to_string(),
+                    status: "pending".to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        snapshot.checkpoints.push(CheckpointInfo {
+            id: "CP-01".to_string(),
+            status: "restoring".to_string(),
+            ..Default::default()
+        });
+
+        snapshot.normalize();
+
+        assert!(!snapshot.busy);
+        assert_eq!(snapshot.task_state, TaskState::Interrupted);
+        assert!(snapshot.pending_plan.is_none());
+        assert_eq!(snapshot.timeline[1].status, "interrupted");
+        assert_eq!(snapshot.timeline[2].status, "expired");
+        assert_eq!(snapshot.timeline[2].approval_id, 0);
+        assert_eq!(snapshot.timeline[3].status, "expired");
+        assert!(snapshot.timeline[3]
+            .steps
+            .iter()
+            .all(|step| step.status == "expired"));
+        assert_eq!(snapshot.checkpoints[0].status, "failed");
     }
 }
 

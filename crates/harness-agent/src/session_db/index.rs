@@ -16,6 +16,10 @@ pub struct CheckpointRecord {
     pub label: String,
     pub timeline_len: usize,
     pub history_len: usize,
+    pub tab_id: String,
+    pub document_id: String,
+    pub revision_id: u64,
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -53,19 +57,25 @@ pub(super) fn replace_checkpoint_index(
     let mut stmt = conn
         .prepare(
             "INSERT INTO checkpoint_index (
-                session_id, checkpoint_id, turn, label, timeline_len, history_len
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                session_id, checkpoint_id, turn, label, timeline_len, history_len,
+                tab_id, document_id, revision_id, status
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(session_id, checkpoint_id) DO UPDATE SET
                 turn = excluded.turn,
                 label = excluded.label,
                 timeline_len = excluded.timeline_len,
-                history_len = excluded.history_len",
+                history_len = excluded.history_len,
+                tab_id = excluded.tab_id,
+                document_id = excluded.document_id,
+                revision_id = excluded.revision_id,
+                status = excluded.status",
         )
         .map_err(|err| format!("failed to prepare checkpoint index insert: {err}"))?;
     for checkpoint in checkpoints {
         if checkpoint.id.trim().is_empty() {
             continue;
         }
+        let status = super::normalize_checkpoint_status(&checkpoint.status);
         stmt.execute(params![
             session_id,
             checkpoint.id,
@@ -73,6 +83,10 @@ pub(super) fn replace_checkpoint_index(
             checkpoint.label,
             checkpoint.timeline_len as i64,
             checkpoint.history_len as i64,
+            checkpoint.tab_id,
+            checkpoint.document_id,
+            checkpoint.revision_id as i64,
+            status,
         ])
         .map_err(|err| format!("failed to index checkpoint '{}': {err}", checkpoint.id))?;
     }
@@ -290,7 +304,8 @@ pub fn list_session_checkpoints(
     let conn = open(sessions_dir)?;
     let mut stmt = conn
         .prepare(
-            "SELECT checkpoint_id, turn, label, timeline_len, history_len
+            "SELECT checkpoint_id, turn, label, timeline_len, history_len,
+                    tab_id, document_id, revision_id, status
              FROM checkpoint_index WHERE session_id = ?1
              ORDER BY turn ASC, checkpoint_id ASC",
         )
@@ -303,6 +318,10 @@ pub fn list_session_checkpoints(
                 label: row.get(2)?,
                 timeline_len: row.get::<_, i64>(3)? as usize,
                 history_len: row.get::<_, i64>(4)? as usize,
+                tab_id: row.get(5)?,
+                document_id: row.get(6)?,
+                revision_id: row.get::<_, i64>(7)? as u64,
+                status: row.get(8)?,
             })
         })
         .map_err(|err| format!("failed to read checkpoint index: {err}"))?;

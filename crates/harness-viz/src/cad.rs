@@ -68,6 +68,8 @@ pub struct CadStatus {
     pub major_radius: f64,
     pub minor_radius: f64,
     pub hole_radius: f64,
+    pub document_id: String,
+    pub revision_id: u64,
     pub error: Option<String>,
 }
 
@@ -102,6 +104,8 @@ pub fn status_from_build(build: &CadBuild) -> CadStatus {
         major_radius: build.spec.major_radius,
         minor_radius: build.spec.minor_radius,
         hole_radius: build.spec.hole_radius,
+        document_id: build.document_id.clone(),
+        revision_id: build.revision_id,
         error: None,
     }
 }

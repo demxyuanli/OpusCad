@@ -7,8 +7,8 @@ use occt_topo::shape::{TopoShape, Wire};
 use occt_topo::topo_tools::faces_of;
 
 use crate::feature::{
-    normalize_constrained_profile, normalize_loft_sections, normalize_sketch_holes,
-    normalize_sketch_path, LoftSection, Plane, SketchConstraint,
+    normalize_loft_sections, resolve_sketch_holes, resolve_sketch_path, resolve_sketch_profile,
+    resolved_frame, LoftSection, LocalFrame, Plane, SketchConstraint, SketchEntity,
 };
 
 use super::super::support::feature_error;
@@ -42,18 +42,25 @@ pub(super) fn loft_solid_through_wires(
     Ok(shape)
 }
 
-fn offset_plane_frame(plane: Plane, offset: f64) -> Result<GpPln, String> {
-    let normal = plane.normal();
-    let (u_axis, _) = plane.axes();
-    let direction = u_axis.direction();
+fn offset_plane_frame(
+    plane: Plane,
+    offset: f64,
+    local_frame: Option<&LocalFrame>,
+) -> Result<GpPln, String> {
+    let resolved = resolved_frame(plane, local_frame)?;
+    let normal = resolved.normal();
     let z_dir = GpDir::new(normal[0], normal[1], normal[2])
         .map_err(|err| format!("invalid sketch plane normal: {err}"))?;
-    let x_dir = GpDir::new(direction[0], direction[1], direction[2])
-        .map_err(|err| format!("invalid sketch plane x axis: {err}"))?;
+    let x_dir = GpDir::new(
+        resolved.u_axis[0],
+        resolved.u_axis[1],
+        resolved.u_axis[2],
+    )
+    .map_err(|err| format!("invalid sketch plane x axis: {err}"))?;
     let origin = GpPnt::new(
-        normal[0] * offset,
-        normal[1] * offset,
-        normal[2] * offset,
+        resolved.origin[0] + normal[0] * offset,
+        resolved.origin[1] + normal[1] * offset,
+        resolved.origin[2] + normal[2] * offset,
     );
     let ax3 = GpAx3::new(origin, z_dir, &x_dir)
         .map_err(|err| format!("failed to build offset sketch plane: {err}"))?;
@@ -65,10 +72,11 @@ fn loop_wire_on_plane(
     feature: &crate::feature::Feature,
     plane: Plane,
     offset: f64,
+    local_frame: Option<&LocalFrame>,
     profile: &[[f64; 2]],
     context: &str,
 ) -> Result<Wire, String> {
-    let frame = offset_plane_frame(plane, offset)
+    let frame = offset_plane_frame(plane, offset, local_frame)
         .map_err(|err| feature_error(position, feature, &err))?;
     let points: Vec<GpPnt2d> = profile
         .iter()
@@ -82,6 +90,7 @@ fn build_loft_loop_wires(
     position: usize,
     feature: &crate::feature::Feature,
     plane: Plane,
+    local_frame: Option<&LocalFrame>,
     sections: &[LoftSection],
     hole_index: Option<usize>,
 ) -> Result<Vec<Wire>, String> {
@@ -103,6 +112,7 @@ fn build_loft_loop_wires(
             feature,
             plane,
             section.offset,
+            local_frame,
             profile,
             &context,
         )?);
@@ -115,19 +125,33 @@ pub(super) fn build_loft_shape(
     feature: &crate::feature::Feature,
     plane: Plane,
     sections: &[LoftSection],
+    local_frame: Option<&LocalFrame>,
     ruled: bool,
 ) -> Result<TopoShape, String> {
     let normalized = normalize_loft_sections(sections)
         .map_err(|err| feature_error(position, feature, &err))?;
-    let wires = build_loft_loop_wires(position, feature, plane, &normalized, None)?;
+    let wires = build_loft_loop_wires(
+        position,
+        feature,
+        plane,
+        local_frame,
+        &normalized,
+        None,
+    )?;
     let mut shape = loft_solid_through_wires(position, feature, &wires, ruled, "loft")?;
     let hole_count = normalized
         .first()
         .map(|section| section.holes.len())
         .unwrap_or(0);
     for hole_index in 0..hole_count {
-        let hole_wires =
-            build_loft_loop_wires(position, feature, plane, &normalized, Some(hole_index))?;
+        let hole_wires = build_loft_loop_wires(
+            position,
+            feature,
+            plane,
+            local_frame,
+            &normalized,
+            Some(hole_index),
+        )?;
         let hole_solid = loft_solid_through_wires(
             position,
             feature,
@@ -149,6 +173,24 @@ pub(super) fn build_loft_shape(
 fn plane_basis(plane: Plane) -> ([f64; 3], [f64; 3], [f64; 3]) {
     let (u_axis, v_axis) = plane.axes();
     (u_axis.direction(), v_axis.direction(), plane.normal())
+}
+
+fn frame_basis(plane: Plane, local_frame: Option<&LocalFrame>) -> Result<([f64; 3], [f64; 3], [f64; 3], [f64; 3]), String> {
+    match local_frame {
+        Some(frame) => {
+            let resolved = frame.validated()?;
+            Ok((
+                resolved.u_axis,
+                resolved.v_axis,
+                resolved.normal(),
+                resolved.origin,
+            ))
+        }
+        None => {
+            let (u_global, v_global, normal) = plane_basis(plane);
+            Ok((u_global, v_global, normal, [0.0, 0.0, 0.0]))
+        }
+    }
 }
 
 fn normalize2(vector: [f64; 2]) -> Option<[f64; 2]> {
@@ -198,13 +240,15 @@ fn build_path_station_wires(
     position: usize,
     feature: &crate::feature::Feature,
     plane: Plane,
+    local_frame: Option<&LocalFrame>,
     path: &[[f64; 2]],
     tangents: &[[f64; 2]],
     profile: &[[f64; 2]],
     hole_index: Option<usize>,
     normalized_holes: &[Vec<[f64; 2]>],
 ) -> Result<Vec<Wire>, String> {
-    let (u_global, v_global, normal) = plane_basis(plane);
+    let (u_global, v_global, normal, frame_origin) = frame_basis(plane, local_frame)
+        .map_err(|err| feature_error(position, feature, &err))?;
     let profile = match hole_index {
         Some(index) => normalized_holes.get(index).ok_or_else(|| {
             feature_error(position, feature, "path sweep hole loop is missing")
@@ -221,9 +265,9 @@ fn build_path_station_wires(
             left[0] * u_global[2] + left[1] * v_global[2],
         ];
         let origin = [
-            station[0] * u_global[0] + station[1] * v_global[0],
-            station[0] * u_global[1] + station[1] * v_global[1],
-            station[0] * u_global[2] + station[1] * v_global[2],
+            frame_origin[0] + station[0] * u_global[0] + station[1] * v_global[0],
+            frame_origin[1] + station[0] * u_global[1] + station[1] * v_global[1],
+            frame_origin[2] + station[0] * u_global[2] + station[1] * v_global[2],
         ];
         let mut points = Vec::with_capacity(profile.len());
         for point in profile {
@@ -245,6 +289,7 @@ fn build_path_station_wires(
     Ok(section_wires)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_path_sweep_shape(
     position: usize,
     feature: &crate::feature::Feature,
@@ -252,20 +297,25 @@ pub(super) fn build_path_sweep_shape(
     profile: &[[f64; 2]],
     holes: &[Vec<[f64; 2]>],
     constraints: &[SketchConstraint],
+    entities: &[SketchEntity],
+    hole_entities: &[Vec<SketchEntity>],
+    path_entities: &[SketchEntity],
+    local_frame: Option<&LocalFrame>,
     path: &[[f64; 2]],
     ruled: bool,
 ) -> Result<TopoShape, String> {
-    let normalized = normalize_constrained_profile(profile, constraints)
+    let normalized = resolve_sketch_profile(profile, constraints, entities)
         .map_err(|err| feature_error(position, feature, &err))?;
-    let normalized_holes = normalize_sketch_holes(&normalized, holes)
+    let normalized_holes = resolve_sketch_holes(&normalized, holes, hole_entities)
         .map_err(|err| feature_error(position, feature, &err))?;
-    let path = normalize_sketch_path(path)
+    let path = resolve_sketch_path(path, path_entities)
         .map_err(|err| feature_error(position, feature, &err))?;
     let tangents = station_tangents(&path, position, feature)?;
     let wires = build_path_station_wires(
         position,
         feature,
         plane,
+        local_frame,
         &path,
         &tangents,
         &normalized,
@@ -278,6 +328,7 @@ pub(super) fn build_path_sweep_shape(
             position,
             feature,
             plane,
+            local_frame,
             &path,
             &tangents,
             &normalized,

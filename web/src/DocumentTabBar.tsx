@@ -4,18 +4,26 @@ import type { DocumentWorkspace } from "./types";
 
 type DocumentTabBarProps = {
   workspace: DocumentWorkspace;
-  disabled: boolean;
   onActivate: (id: number) => void;
   onCreate: () => void;
   onClose: (id: number) => void;
+  onNewDocument: () => void;
+  onOpenFile: () => void;
+  onImportFile: () => void;
+  onSaveProject: () => void;
+  onExportFile: () => void;
 };
 
 function DocumentTabBar({
   workspace,
-  disabled,
   onActivate,
   onCreate,
   onClose,
+  onNewDocument,
+  onOpenFile,
+  onImportFile,
+  onSaveProject,
+  onExportFile,
 }: DocumentTabBarProps) {
   const { t } = useI18n();
   const tabs = workspace.tabs;
@@ -30,7 +38,6 @@ function DocumentTabBar({
               role="tab"
               aria-selected={tab.active}
               className="document-tab-main"
-              disabled={disabled}
               onClick={() => onActivate(tab.id)}
               title={t("tabs.tooltip", {
                 title: tab.title,
@@ -39,13 +46,21 @@ function DocumentTabBar({
             >
               <span className={`document-tab-dot ${tab.has_document ? "filled" : ""}`} />
               <span className="document-tab-title">{tab.title}</span>
+              {tab.dirty ? (
+                <span
+                  className="document-tab-dirty"
+                  title={t("tabs.unsaved")}
+                  aria-label={t("tabs.unsaved")}
+                >
+                  *
+                </span>
+              ) : null}
               {tab.has_document ? <span className="document-tab-count">{tab.feature_count}</span> : null}
             </button>
             {closable ? (
               <button
                 type="button"
                 className="document-tab-close"
-                disabled={disabled}
                 onClick={() => onClose(tab.id)}
                 title={t("tabs.close", { title: tab.title })}
                 aria-label={t("tabs.close", { title: tab.title })}
@@ -59,13 +74,54 @@ function DocumentTabBar({
       <button
         type="button"
         className="document-tab-add"
-        disabled={disabled}
         onClick={onCreate}
         title={t("tabs.new")}
         aria-label={t("tabs.new")}
       >
         <PlusIcon size={12} />
       </button>
+      <div className="document-file-actions">
+        <button
+          type="button"
+          className="document-file-action"
+          onClick={onNewDocument}
+          title={t("file.newDocumentTitle")}
+        >
+          {t("file.newDocument")}
+        </button>
+        <button
+          type="button"
+          className="document-file-action"
+          onClick={onOpenFile}
+          title={t("file.openTitle")}
+        >
+          {t("file.open")}
+        </button>
+        <button
+          type="button"
+          className="document-file-action"
+          onClick={onImportFile}
+          title={t("file.importTitle")}
+        >
+          {t("file.import")}
+        </button>
+        <button
+          type="button"
+          className="document-file-action"
+          onClick={onSaveProject}
+          title={t("file.saveTitleAction")}
+        >
+          {t("file.save")}
+        </button>
+        <button
+          type="button"
+          className="document-file-action"
+          onClick={onExportFile}
+          title={t("file.exportTitle")}
+        >
+          {t("file.export")}
+        </button>
+      </div>
     </div>
   );
 }

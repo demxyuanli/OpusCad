@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 harness-cad = { path = "../harness-cad" }
 png = { workspace = true }
+rc3d-actions = { path = "../../../rustcoin3d/crates/rc3d-actions" }
 rc3d-core = { path = "../../../rustcoin3d/crates/rc3d-core" }
 rc3d-engine = { path = "../../../rustcoin3d/crates/rc3d-engine" }
 rc3d-engine-api = { path = "../../../rustcoin3d/crates/rc3d-engine-api" }

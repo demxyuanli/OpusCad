@@ -7,25 +7,29 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::shape_from_spec;
 use crate::parameters::{ParameterBinding, ParameterDef, ParameterInfo};
-pub use crate::sketch::SketchConstraint;
+pub use crate::sketch::{LocalFrame, SketchConstraint, SketchEntity};
 use crate::spec::{CadKind, CadSpec};
+use crate::unit::Unit;
 
 mod edit;
 mod ops;
+mod units;
 
 pub use ops::{build_mirror_transform, build_transform, is_identity_transform};
+pub(crate) use units::rescale_feature;
 pub(crate) use ops::{
-    normalize_constrained_profile, normalize_loft_sections, normalize_sketch_holes,
-    normalize_sketch_path, revolve_axis, sketch_plane, validate_chamfer, validate_extrude,
-    validate_fillet, validate_multi_transform, validate_revolve, validate_shell, validate_wedge,
+    normalize_loft_sections, resolved_frame, resolve_sketch_holes, resolve_sketch_path,
+    resolve_sketch_profile, revolve_axis_with_frame, sketch_plane_with_frame, validate_chamfer,
+    validate_extrude, validate_fillet, validate_multi_transform, validate_revolve, validate_shell,
+    validate_wedge,
 };
 
 pub const PROJECT_FORMAT: &str = "opuscad-cad-project";
 pub const LEGACY_PROJECT_FORMAT: &str = "3dexplorer-cad-project";
 pub const PROJECT_EXTENSION: &str = ".opuscad";
 pub const LEGACY_PROJECT_EXTENSION: &str = ".3dxproj";
-/// Current project format version (v5 adds sketch-driven extrude and revolve features).
-pub const PROJECT_VERSION: u32 = 5;
+/// Current project format version (v6 adds explicit unit and revision_id).
+pub const PROJECT_VERSION: u32 = 6;
 pub const MIN_PROJECT_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +306,12 @@ pub enum Feature {
         holes: Vec<Vec<[f64; 2]>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         constraints: Vec<SketchConstraint>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entities: Vec<SketchEntity>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hole_entities: Vec<Vec<SketchEntity>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<LocalFrame>,
         #[serde(
             default = "default_sketch_operation",
             skip_serializing_if = "sketch_operation_is_fuse"
@@ -316,6 +326,12 @@ pub enum Feature {
         holes: Vec<Vec<[f64; 2]>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         constraints: Vec<SketchConstraint>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entities: Vec<SketchEntity>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hole_entities: Vec<Vec<SketchEntity>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<LocalFrame>,
         #[serde(
             default = "default_sketch_operation",
             skip_serializing_if = "sketch_operation_is_fuse"
@@ -327,6 +343,8 @@ pub enum Feature {
     Loft {
         plane: Plane,
         sections: Vec<LoftSection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<LocalFrame>,
         #[serde(
             default = "default_sketch_operation",
             skip_serializing_if = "sketch_operation_is_fuse"
@@ -342,6 +360,14 @@ pub enum Feature {
         holes: Vec<Vec<[f64; 2]>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         constraints: Vec<SketchConstraint>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entities: Vec<SketchEntity>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hole_entities: Vec<Vec<SketchEntity>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        path_entities: Vec<SketchEntity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<LocalFrame>,
         path: Vec<[f64; 2]>,
         #[serde(
             default = "default_sketch_operation",
@@ -500,6 +526,7 @@ impl Feature {
                 constraints,
                 operation,
                 height,
+                ..
             } => {
                 let mut text = format!(
                     "Extrude {}-pt profile h={height:.2} on {}",
@@ -525,6 +552,7 @@ impl Feature {
                 operation,
                 axis,
                 angle_deg,
+                ..
             } => {
                 let mut text = format!(
                     "Revolve {}-pt profile {angle_deg:.1} deg around {} on {}",
@@ -657,6 +685,14 @@ pub struct FeatureEdit {
     pub path: Option<Vec<[f64; 2]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ruled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entities: Option<Vec<SketchEntity>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hole_entities: Option<Vec<Vec<SketchEntity>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_entities: Option<Vec<SketchEntity>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<LocalFrame>,
 }
 
 impl FeatureEdit {
@@ -707,6 +743,10 @@ impl FeatureEdit {
         push("sections", self.sections.is_some());
         push("path", self.path.is_some());
         push("ruled", self.ruled.is_some());
+        push("entities", self.entities.is_some());
+        push("hole_entities", self.hole_entities.is_some());
+        push("path_entities", self.path_entities.is_some());
+        push("frame", self.frame.is_some());
         fields
     }
 }
@@ -750,6 +790,10 @@ pub enum FeatureTarget {
 pub struct ProjectFile {
     pub format: String,
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<Unit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_id: Option<u64>,
     pub deflection: f64,
     pub features: Vec<Feature>,
     #[serde(default)]
@@ -762,6 +806,28 @@ pub struct ProjectFile {
     pub parameters: Vec<ParameterDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bindings: Vec<ParameterBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_cache: Option<ImportCacheMetadata>,
+}
+
+/// Portable metadata and optional embedded B-Rep payload for the first imported
+/// base shape, so a self-contained project can reopen without the source file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportCacheMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    pub source_bytes: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub cache_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_brep: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_brep_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

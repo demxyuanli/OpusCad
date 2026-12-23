@@ -16,6 +16,9 @@ fn tool_docs(tool: &str) -> Vec<String> {
         "geometry_fillet" | "geometry_chamfer" | "geometry_shell" => {
             &["query.topology", "feature.edit", "document.history"]
         }
+        "geometry_face_measure" | "geometry_face_shell" => {
+            &["query.topology", "feature.edit", "document.history"]
+        }
         "geometry_build_wedge"
         | "geometry_pattern"
         | "geometry_mirror"
@@ -56,6 +59,12 @@ fn error_hints(tool: &str, message: &str) -> Vec<String> {
     if lower.contains("not permitted") || lower.contains("requires plan confirmation") {
         hints.push("Switch mode or confirm the plan before calling this tool.".to_string());
     }
+    if lower.contains("stale_revision") {
+        hints.insert(0, "The active document changed while the model was reasoning or awaiting approval. Re-read the current state (history and state summary) before retrying; never silently overwrite the user's edit.".to_string());
+    }
+    if message.trim_start().to_ascii_lowercase().starts_with("cancelled:") {
+        hints.insert(0, "The turn was cancelled before this tool ran. Do not retry automatically; wait for a follow-up user message or rewind to the last checkpoint.".to_string());
+    }
     if lower.contains("denied") {
         hints.push("The user denied this tool call; explain the limitation instead of retrying.".to_string());
     }
@@ -67,6 +76,12 @@ fn error_hints(tool: &str, message: &str) -> Vec<String> {
     }
     if lower.contains("face index") || lower.contains("opening face") || lower.contains("opening_face") {
         hints.push("Call query_topology first to list valid 0-based face indices.".to_string());
+    }
+    if lower.contains("stale_selection") {
+        hints.insert(0, "The viewport selection was made on an older document revision. Ask the user to click the face again on the current model before retrying; never reuse the stale selection_id.".to_string());
+    }
+    if lower.contains("missing_selection") {
+        hints.insert(0, "No face is selected. Ask the user to click a face in the viewport, or pass an explicit 0-based face_id.".to_string());
     }
     if lower.contains("out of range") || lower.contains("not found") {
         hints.push("Call document_history to inspect feature ids, names, and indices.".to_string());
@@ -245,6 +260,11 @@ pub fn build_envelope(
     });
     if !ok {
         object["error"] = json!(message);
+        if message.trim_start().to_ascii_lowercase().starts_with("stale_revision") {
+            object["error_code"] = json!("stale_revision");
+        } else if message.trim_start().to_ascii_lowercase().starts_with("cancelled:") {
+            object["error_code"] = json!("cancelled");
+        }
     }
     if let Some((key, value)) = extra {
         if let Some(map) = object.as_object_mut() {
@@ -262,9 +282,59 @@ pub fn build_envelope(
     })
 }
 
+/// Build an envelope that also binds the tool result to the active document
+/// revision and its evidence bundle. Legacy envelope fields remain unchanged.
+pub fn build_envelope_with_evidence(
+    tool: &str,
+    ok: bool,
+    message: &str,
+    history: Option<&DocumentHistory>,
+    checkpoint: &str,
+    evidence: Option<&harness_cad::EvidenceBundle>,
+) -> String {
+    let evidence_value = evidence.map(|bundle| {
+        json!({
+            "id": bundle.id,
+            "document_id": bundle.document_id,
+            "revision_id": bundle.revision_id,
+            "unit": bundle.unit,
+            "source": bundle.source,
+            "geometry_passed": bundle.geometry.passed,
+            "intent_configured": bundle.intent_configured(),
+            "intent_passed": bundle
+                .intent
+                .as_ref()
+                .map(|report| report.passed)
+                .unwrap_or(false),
+            "created_at": bundle.created_at,
+        })
+    });
+    let extra = evidence_value
+        .as_ref()
+        .map(|value| ("evidence", value.clone()));
+    let base = build_envelope(tool, ok, message, history, checkpoint, extra);
+    let Some(bundle) = evidence else {
+        return base;
+    };
+    let Ok(mut object) = serde_json::from_str::<Value>(&base) else {
+        return base;
+    };
+    if let Some(map) = object.as_object_mut() {
+        map.insert("document_id".to_string(), json!(bundle.document_id));
+        map.insert("revision_id".to_string(), json!(bundle.revision_id));
+        map.insert("unit".to_string(), json!(bundle.unit));
+        map.insert("evidence_id".to_string(), json!(bundle.id));
+        map.insert(
+            "deprecated_fields".to_string(),
+            json!(["history.checkpoint"]),
+        );
+    }
+    object.to_string()
+}
+
 /// Extract `ok` from a tool output that may be an envelope or legacy text.
 pub fn output_ok(output: &str) -> bool {
-    let trimmed = output.trim();
+    let trimmed = crate::untrusted::unwrap_tool_output(output);
     if trimmed.starts_with('{') {
         if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
             if let Some(ok) = value.get("ok").and_then(|item| item.as_bool()) {
@@ -277,7 +347,7 @@ pub fn output_ok(output: &str) -> bool {
 
 /// Extract the human-readable message from an envelope or legacy output.
 pub fn output_message(output: &str) -> String {
-    let trimmed = output.trim();
+    let trimmed = crate::untrusted::unwrap_tool_output(output);
     if trimmed.starts_with('{') {
         if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
             if let Some(message) = value.get("message").and_then(|item| item.as_str()) {
@@ -290,7 +360,7 @@ pub fn output_message(output: &str) -> String {
 
 /// Extract a string metric (such as capture_path) from an envelope.
 pub fn output_metric(output: &str, key: &str) -> Option<String> {
-    let trimmed = output.trim();
+    let trimmed = crate::untrusted::unwrap_tool_output(output);
     if trimmed.starts_with('{') {
         let value: Value = serde_json::from_str(trimmed).ok()?;
         let metric = value.get("metrics")?.get(key)?;

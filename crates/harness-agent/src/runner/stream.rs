@@ -176,6 +176,36 @@ impl StreamState {
         }
     }
 
+    pub(super) fn cancel(&mut self, snapshot: &mut HarnessSnapshot, reason: &str) {
+        if let Some(id) = self.text_entry.take() {
+            snapshot.update_entry(id, |entry| {
+                entry.status = "cancelled".to_string();
+                entry.meta = "cancelled".to_string();
+                if !reason.is_empty() && !entry.body.contains(reason) {
+                    if !entry.body.is_empty() && !entry.body.ends_with('\n') {
+                        entry.body.push('\n');
+                    }
+                    entry.body.push_str(&format!("[Turn cancelled: {reason}]"));
+                }
+            });
+        }
+        if let Some(id) = self.thought_entry.take() {
+            snapshot.update_entry(id, |entry| {
+                entry.status = "done".to_string();
+                entry.meta = "reasoning".to_string();
+            });
+        }
+        let tool_ids: Vec<u64> = self.tool_entries.values().copied().collect();
+        for id in tool_ids {
+            snapshot.update_entry(id, |entry| {
+                entry.status = "cancelled".to_string();
+                entry.meta = "cancelled".to_string();
+                entry.output = "Cancelled before execution.".to_string();
+            });
+        }
+        self.tool_entries.clear();
+    }
+
     pub(super) fn fail(&mut self, snapshot: &mut HarnessSnapshot) {
         if let Some(id) = self.text_entry.take() {
             snapshot.update_entry(id, |entry| {

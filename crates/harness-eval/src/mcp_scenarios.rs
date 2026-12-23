@@ -33,6 +33,10 @@ fn mcp_demo_config() -> McpServerConfig {
         cwd: None,
         risk: RISK_CONFIRM.to_string(),
         timeout_ms: 8000,
+        capabilities: harness_plugin::McpCapabilities {
+            process: true,
+            ..Default::default()
+        },
     }
 }
 

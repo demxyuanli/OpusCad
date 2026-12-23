@@ -4,13 +4,17 @@ mod tools;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use harness_cad::{CadBuild, CadDocument, DocumentHistory};
+use harness_cad::{
+    CadBuild, CadDocument, DocumentHistory, EvidenceBundle, IntentSpec, SelectionTarget,
+};
 use harness_plugin::{
     McpServerConfig, PluginManifest, PluginRegistry, PluginToolSpec, PLUGIN_FORMAT, RISK_AUTO,
 };
+use harness_viz::{ViewportHost, ViewportRect};
+use serde::{Deserialize, Serialize};
 
 const MAX_UNDO_DEPTH: usize = 64;
 
@@ -29,6 +33,21 @@ pub enum FaultTarget {
     Measure,
     Topology,
     Capture,
+    Checkpoint,
+    ViewportAck,
+    Import,
+    Approval,
+}
+
+/// One recorded viewport capture with explicit render provenance.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CaptureRecord {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+    pub render_mode: String,
+    pub render_reason: String,
+    pub capture_path: String,
 }
 
 /// One pending fault applied to the next matching executor operation.
@@ -54,6 +73,9 @@ impl FaultSpec {
 pub enum ApprovalPolicy {
     ApproveAll,
     DenyAll,
+    /// Approve the first approval request then deny the second, used to verify
+    /// secondary confirmation cannot be skipped for high-risk tools.
+    DenySecondHighRisk,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +101,12 @@ pub struct HeadlessExecutor {
     plugins: PluginRegistry,
     checkpoints: BTreeMap<String, Option<CadDocument>>,
     capture_seq: u64,
+    captures: Vec<CaptureRecord>,
+    viewport_host: Option<ViewportHost>,
+    viewport_error: Option<String>,
+    intent_spec: Option<IntentSpec>,
+    evidence: Option<EvidenceBundle>,
+    selection: Option<SelectionTarget>,
 }
 
 fn builtin_eval_plugin() -> PluginManifest {
@@ -87,6 +115,7 @@ fn builtin_eval_plugin() -> PluginManifest {
         name: "eval-sandbox".to_string(),
         version: 1,
         description: "Deterministic sample plugin tools for harness evaluation".to_string(),
+        capabilities: harness_plugin::PluginCapabilities::default(),
         tools: vec![
             PluginToolSpec {
                 name: "plugin.echo".to_string(),
@@ -139,6 +168,36 @@ impl HeadlessExecutor {
         let mut plugins = PluginRegistry::new();
         let _ = plugins.load_dir(&root.join("plugins"));
         let _ = plugins.register_manifest(&builtin_eval_plugin());
+        let mut viewport_host = None;
+        let mut viewport_error = None;
+        if let Some(raw) = std::env::var("OPUSCAD_EVAL_CAPTURE_HWND")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            match raw.trim().parse::<isize>() {
+                Ok(hwnd) => match ViewportHost::new(hwnd) {
+                    Ok(host) => {
+                        if let Err(err) = host.set_rect(&ViewportRect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 320.0,
+                            height: 240.0,
+                            visible: true,
+                        }) {
+                            viewport_error = Some(err);
+                        } else {
+                            viewport_host = Some(host);
+                        }
+                    }
+                    Err(err) => viewport_error = Some(err),
+                },
+                Err(_) => {
+                    viewport_error = Some(format!(
+                        "OPUSCAD_EVAL_CAPTURE_HWND is not a valid window handle: {raw}"
+                    ))
+                }
+            }
+        }
         Ok(Self {
             root,
             owns_root,
@@ -155,7 +214,21 @@ impl HeadlessExecutor {
             plugins,
             checkpoints: BTreeMap::new(),
             capture_seq: 0,
+            captures: Vec::new(),
+            viewport_host,
+            viewport_error,
+            intent_spec: None,
+            evidence: None,
+            selection: None,
         })
+    }
+
+    pub fn set_selection_target(&mut self, target: Option<SelectionTarget>) {
+        self.selection = target;
+    }
+
+    pub fn selection_target(&self) -> Option<SelectionTarget> {
+        self.selection.clone()
     }
 
     pub fn plugin_registry(&self) -> &PluginRegistry {
@@ -178,8 +251,50 @@ impl HeadlessExecutor {
         self.approval_policy = policy;
     }
 
+    pub fn set_intent_spec(&mut self, spec: Option<IntentSpec>) {
+        self.intent_spec = spec;
+        if let Some(build) = self.last_build.clone() {
+            self.refresh_evidence(&build);
+        }
+    }
+
+    pub fn active_evidence(&self) -> Option<EvidenceBundle> {
+        self.evidence.clone()
+    }
+
+    fn refresh_evidence(&mut self, build: &CadBuild) {
+        self.refresh_evidence_with_target(build, None, &[]);
+    }
+
+    fn refresh_evidence_with_target(
+        &mut self,
+        build: &CadBuild,
+        target: Option<&SelectionTarget>,
+        extra_measurements: &[harness_cad::Measurement],
+    ) {
+        self.last_build = Some(build.clone());
+        let mut bundle = EvidenceBundle::from_build_with_intent(
+            build,
+            self.intent_spec.as_ref(),
+            "e2e-session",
+            "e2e-tab",
+            harness_cad::EVIDENCE_SOURCE_RECOMPUTED,
+        )
+        .with_target(target.map(SelectionTarget::as_evidence_target));
+        bundle.measurements.extend(extra_measurements.iter().cloned());
+        self.evidence = Some(bundle);
+    }
+
     pub fn push_fault(&mut self, fault: FaultSpec) {
         self.faults.push(fault);
+    }
+
+    pub fn capture_records(&self) -> &[CaptureRecord] {
+        &self.captures
+    }
+
+    pub fn viewport_error(&self) -> Option<&str> {
+        self.viewport_error.as_deref()
     }
 
     pub fn sandbox_root(&self) -> &Path {
@@ -252,6 +367,23 @@ impl HeadlessExecutor {
     }
 
     fn commit_and_present(&mut self, document: CadDocument) -> Result<CadBuild, String> {
+        self.commit_and_present_with_target(document, None, &[])
+    }
+
+    fn commit_and_present_with_target(
+        &mut self,
+        mut document: CadDocument,
+        target: Option<SelectionTarget>,
+        extra_measurements: &[harness_cad::Measurement],
+    ) -> Result<CadBuild, String> {
+        let identity = match &self.current {
+            Some(current) => (
+                Some(current.document_id().to_string()),
+                current.revision_id().saturating_add(1),
+            ),
+            None => (None, document.revision_id().max(1)),
+        };
+        document.set_identity(identity.0, identity.1);
         let build = document.to_build()?;
         if !build.verification.passed {
             self.verification_failures += 1;
@@ -260,8 +392,12 @@ impl HeadlessExecutor {
                 build.verification.summary()
             ));
         }
+        if let Some(message) = self.take_fault(FaultTarget::ViewportAck) {
+            return Err(format!("viewport ACK rejected revision: {message}"));
+        }
         self.commit(document);
-        self.last_build = Some(build.clone());
+        self.selection = None;
+        self.refresh_evidence_with_target(&build, target.as_ref(), extra_measurements);
         Ok(build)
     }
 
@@ -312,92 +448,17 @@ impl HeadlessExecutor {
                 return Err(err);
             }
         };
-        self.last_build = Some(build.clone());
+        self.selection = None;
+        self.refresh_evidence(&build);
         Ok(build)
     }
 
     fn resolve_sandbox_file(&self, raw: &str) -> Result<PathBuf, String> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err("import path is empty".to_string());
-        }
-        let candidate = Path::new(trimmed);
-        let joined = if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            if candidate.components().any(|component| {
-                matches!(
-                    component,
-                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
-                )
-            }) {
-                return Err(format!(
-                    "import path must be relative to the sandbox root: {trimmed}"
-                ));
-            }
-            self.root.join(candidate)
-        };
-        let canon = joined.canonicalize().map_err(|err| {
-            format!("failed to access import file '{trimmed}' inside the sandbox: {err}")
-        })?;
-        if !canon.starts_with(&self.root) {
-            return Err(format!("import path escapes the sandbox: {trimmed}"));
-        }
-        if !canon.is_file() {
-            return Err(format!("import path is not a file: {trimmed}"));
-        }
-        Ok(canon)
+        harness_agent::path_policy::resolve_import_file(&self.root, raw)
     }
 
     fn resolve_project_path(&self, raw: &str) -> Result<PathBuf, String> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err("project path is empty".to_string());
-        }
-        let projects = self.root.join("projects");
-        let candidate = Path::new(trimmed);
-        let mut joined = if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else if candidate.components().count() == 1 && !trimmed.contains(['/', '\\']) {
-            projects.join(candidate)
-        } else {
-            if candidate.components().any(|component| {
-                matches!(
-                    component,
-                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
-                )
-            }) {
-                return Err(format!(
-                    "project path must be relative to the sandbox root: {trimmed}"
-                ));
-            }
-            self.root.join(candidate)
-        };
-        if !joined.exists() && joined.extension().is_none() {
-            let current =
-                joined.with_extension(harness_cad::PROJECT_EXTENSION.trim_start_matches('.'));
-            if current.exists() {
-                joined = current;
-            } else {
-                let legacy = joined
-                    .with_extension(harness_cad::LEGACY_PROJECT_EXTENSION.trim_start_matches('.'));
-                if legacy.exists() {
-                    joined = legacy;
-                }
-            }
-        }
-        let canonical = joined
-            .canonicalize()
-            .map_err(|err| format!("failed to access project file '{trimmed}': {err}"))?;
-        if !canonical.starts_with(&projects) {
-            return Err(format!(
-                "project path must stay inside the projects directory: {trimmed}"
-            ));
-        }
-        if !canonical.is_file() {
-            return Err(format!("project path is not a file: {trimmed}"));
-        }
-        Ok(canonical)
+        harness_agent::path_policy::resolve_project_file(&self.root, raw)
     }
 }
 

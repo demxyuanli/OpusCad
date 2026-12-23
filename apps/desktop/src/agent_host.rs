@@ -8,10 +8,10 @@ use harness_agent::persistence::save_session;
 use harness_agent::session_store;
 use harness_agent::{
     reject_plan as reject_plan_loop, rewind_to_checkpoint as rewind_session, AgentMode,
-    ApprovalDecision, HarnessSnapshot,
+    ApprovalDecision, HarnessSnapshot, TaskState,
 };
 use harness_ai::{
-    probe_openai, ChatMessage, ProviderConfig, ProviderConfigInput, ProviderProbe,
+    probe_openai, CancelToken, ChatMessage, ProviderConfig, ProviderConfigInput, ProviderProbe,
     PublicProviderConfig,
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ pub struct AgentState {
     pub config: Arc<Mutex<ProviderConfig>>,
     pub seq: Arc<AtomicU64>,
     pub approvals: Arc<ApprovalRegistry>,
+    pub cancel: Arc<Mutex<Option<CancelToken>>>,
 }
 
 impl AgentState {
@@ -42,6 +43,7 @@ impl AgentState {
             config: Arc::new(Mutex::new(config)),
             seq: Arc::new(AtomicU64::new(0)),
             approvals: Arc::new(ApprovalRegistry::new()),
+            cancel: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -52,6 +54,7 @@ impl AgentState {
             config: Arc::new(Mutex::new(config)),
             seq: Arc::new(AtomicU64::new(0)),
             approvals: Arc::new(ApprovalRegistry::new()),
+            cancel: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -298,6 +301,39 @@ pub fn set_agent_mode(
     Ok(updated)
 }
 
+fn plan_conflict_message(
+    expected_document: &str,
+    expected_revision: u64,
+    expected_tab: &str,
+    active_identity: Option<&(String, u64)>,
+    active_tab: &str,
+) -> Option<String> {
+    let expected_identity = if expected_document.is_empty() && expected_revision == 0 {
+        None
+    } else {
+        Some((expected_document.to_string(), expected_revision))
+    };
+    let tab_conflict = !expected_tab.is_empty() && active_tab != expected_tab;
+    if active_identity.cloned() == expected_identity && !tab_conflict {
+        return None;
+    }
+    let expected_label = expected_identity
+        .as_ref()
+        .map(|(id, revision)| format!("{id}@{revision}"))
+        .unwrap_or_else(|| "no active document".to_string());
+    let active_label = active_identity
+        .map(|(id, revision)| format!("{id}@{revision}"))
+        .unwrap_or_else(|| "no active document".to_string());
+    Some(format!(
+        "{}: plan was prepared for {} (tab {}), but the active model is {} (tab {}). Rewind to the plan checkpoint or reject the plan and resend after re-reading the current model.",
+        crate::document::STALE_REVISION,
+        expected_label,
+        if expected_tab.is_empty() { "?" } else { expected_tab },
+        active_label,
+        if active_tab.is_empty() { "?" } else { active_tab },
+    ))
+}
+
 #[tauri::command]
 pub fn confirm_plan_command(
     app: AppHandle,
@@ -305,6 +341,52 @@ pub fn confirm_plan_command(
     viewport: State<'_, ViewportState>,
     documents: State<'_, SharedDocumentState>,
 ) -> Result<HarnessSnapshot, String> {
+    let (pending_plan_id, pending_tab, pending_document, pending_revision) = {
+        let snapshot = agent
+            .snapshot
+            .lock()
+            .map_err(|_| "agent state lock poisoned".to_string())?;
+        if snapshot.busy {
+            return Err("agent is already running".to_string());
+        }
+        let pending = snapshot
+            .pending_plan
+            .as_ref()
+            .ok_or_else(|| "there is no pending plan to confirm".to_string())?;
+        (
+            pending.plan_id,
+            pending.tab_id.clone(),
+            pending.document_id.clone(),
+            pending.expected_revision,
+        )
+    };
+    let active_tab = documents
+        .active_tab_id()
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    let active_identity = documents.active_identity().ok().flatten();
+    if let Some(message) = plan_conflict_message(
+        &pending_document,
+        pending_revision,
+        &pending_tab,
+        active_identity.as_ref(),
+        &active_tab,
+    ) {
+        let updated = {
+            let mut snapshot = agent
+                .snapshot
+                .lock()
+                .map_err(|_| "agent state lock poisoned".to_string())?;
+            snapshot.update_entry(pending_plan_id, |entry| {
+                entry.body = message.clone();
+                entry.status = "pending".to_string();
+            });
+            snapshot.task_state = TaskState::PendingPlan;
+            snapshot.clone()
+        };
+        publish(&app, &agent.snapshot, &agent.seq, &updated);
+        return Err(message);
+    }
     let config = {
         agent
             .config
@@ -322,10 +404,17 @@ pub fn confirm_plan_command(
         if snapshot.busy {
             return Err("agent is already running".to_string());
         }
-        if snapshot.pending_plan.is_none() {
-            return Err("there is no pending plan to confirm".to_string());
+        let still_pending = snapshot
+            .pending_plan
+            .as_ref()
+            .map(|pending| pending.plan_id == pending_plan_id)
+            .unwrap_or(false);
+        if !still_pending {
+            return Err("the pending plan changed or was cleared".to_string());
         }
-        snapshot.busy = true;
+        if !snapshot.begin_task(TaskState::Running) {
+            return Err("agent is already running".to_string());
+        }
         snapshot.set_planner(&provider.describe());
         let history = agent
             .messages
@@ -334,21 +423,36 @@ pub fn confirm_plan_command(
             .clone();
         (snapshot.clone(), history)
     };
-    spawn_agent_job(
+    let cancel = CancelToken::new();
+    {
+        let mut slot = agent
+            .cancel
+            .lock()
+            .map_err(|_| "agent cancel lock poisoned".to_string())?;
+        *slot = Some(cancel.clone());
+    }
+    if let Err(err) = spawn_agent_job(
         app.clone(),
         Arc::clone(&agent.snapshot),
         Arc::clone(&agent.messages),
         Arc::clone(&agent.seq),
         Arc::clone(&viewport.host),
         Arc::clone(&agent.approvals),
+        Arc::clone(&agent.cancel),
         Arc::clone(&documents),
         sandbox_root(&app),
         immediate.clone(),
         history,
         config,
         provider,
+        cancel,
         AgentJob::ConfirmPlan,
-    )?;
+    ) {
+        if let Ok(mut slot) = agent.cancel.lock() {
+            *slot = None;
+        }
+        return Err(err);
+    }
     Ok(immediate)
 }
 
@@ -415,13 +519,20 @@ pub fn rewind_checkpoint(
         Arc::clone(&documents),
     );
     let mut emit = |_snap: &HarnessSnapshot| {};
-    rewind_session(
+    if let Err(err) = rewind_session(
         &mut snapshot,
         &mut history,
         &checkpoint_id,
         &mut executor,
         &mut emit,
-    )?;
+    ) {
+        if let Ok(mut guard) = agent.snapshot.lock() {
+            *guard = snapshot.clone();
+        }
+        persist_session(&app, &snapshot, &history);
+        publish(&app, &agent.snapshot, &agent.seq, &snapshot);
+        return Err(err);
+    }
     {
         let mut guard = agent
             .snapshot
@@ -436,12 +547,11 @@ pub fn rewind_checkpoint(
     publish(&app, &agent.snapshot, &agent.seq, &snapshot);
     Ok(snapshot)
 }
-#[tauri::command]
-pub fn submit_prompt(
+fn launch_prompt_turn(
     app: AppHandle,
-    agent: State<'_, AgentState>,
-    viewport: State<'_, ViewportState>,
-    documents: State<'_, SharedDocumentState>,
+    agent: &AgentState,
+    viewport: &ViewportState,
+    documents: &SharedDocumentState,
     prompt: String,
 ) -> Result<HarnessSnapshot, String> {
     let prompt = prompt.trim().to_string();
@@ -465,7 +575,12 @@ pub fn submit_prompt(
         if snapshot.busy {
             return Err("agent is already running".to_string());
         }
-        snapshot.busy = true;
+        if snapshot.pending_plan.is_some() {
+            return Err("confirm or reject the pending plan before starting another turn".to_string());
+        }
+        if !snapshot.begin_task(TaskState::Running) {
+            return Err("agent is already running".to_string());
+        }
         snapshot.set_planner(&provider.describe());
         snapshot.clone()
     };
@@ -476,22 +591,101 @@ pub fn submit_prompt(
             .map_err(|_| "agent messages lock poisoned".to_string())?
             .clone()
     };
-    spawn_agent_job(
+    let cancel = CancelToken::new();
+    {
+        let mut slot = agent
+            .cancel
+            .lock()
+            .map_err(|_| "agent cancel lock poisoned".to_string())?;
+        *slot = Some(cancel.clone());
+    }
+    if let Err(err) = spawn_agent_job(
         app.clone(),
         Arc::clone(&agent.snapshot),
         Arc::clone(&agent.messages),
         Arc::clone(&agent.seq),
         Arc::clone(&viewport.host),
         Arc::clone(&agent.approvals),
-        Arc::clone(&documents),
+        Arc::clone(&agent.cancel),
+        Arc::clone(documents),
         sandbox_root(&app),
         immediate.clone(),
         history,
         config,
         provider,
+        cancel,
         AgentJob::Turn(prompt),
-    )?;
+    ) {
+        if let Ok(mut slot) = agent.cancel.lock() {
+            *slot = None;
+        }
+        return Err(err);
+    }
     Ok(immediate)
+}
+
+#[tauri::command]
+pub fn submit_prompt(
+    app: AppHandle,
+    agent: State<'_, AgentState>,
+    viewport: State<'_, ViewportState>,
+    documents: State<'_, SharedDocumentState>,
+    prompt: String,
+) -> Result<HarnessSnapshot, String> {
+    launch_prompt_turn(app, agent.inner(), viewport.inner(), documents.inner(), prompt)
+}
+
+/// Retry the last user request as a fresh turn against the current revision.
+#[tauri::command]
+pub fn retry_last_turn(
+    app: AppHandle,
+    agent: State<'_, AgentState>,
+    viewport: State<'_, ViewportState>,
+    documents: State<'_, SharedDocumentState>,
+) -> Result<HarnessSnapshot, String> {
+    let prompt = {
+        let snapshot = agent
+            .snapshot
+            .lock()
+            .map_err(|_| "agent state lock poisoned".to_string())?;
+        if snapshot.busy {
+            return Err("agent is already running".to_string());
+        }
+        if snapshot.pending_plan.is_some() {
+            return Err(
+                "confirm or reject the pending plan before retrying the turn".to_string(),
+            );
+        }
+        snapshot
+            .timeline
+            .iter()
+            .rev()
+            .find(|entry| entry.kind == "user" && !entry.body.trim().is_empty())
+            .map(|entry| entry.body.clone())
+            .ok_or_else(|| "there is no previous user request to retry".to_string())?
+    };
+    launch_prompt_turn(app, agent.inner(), viewport.inner(), documents.inner(), prompt)
+}
+
+#[tauri::command]
+pub fn cancel_agent_turn(
+    agent: State<'_, AgentState>,
+) -> Result<HarnessSnapshot, String> {
+    let token = agent
+        .cancel
+        .lock()
+        .map_err(|_| "agent cancel lock poisoned".to_string())?
+        .clone();
+    let Some(token) = token else {
+        return Err("no agent turn is running".to_string());
+    };
+    token.cancel("cancelled by user");
+    let snapshot = agent
+        .snapshot
+        .lock()
+        .map_err(|_| "agent state lock poisoned".to_string())?
+        .clone();
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -511,4 +705,25 @@ pub fn export_conversation_markdown(
         .clone();
     let export = export::write_export(&app, &snapshot, &messages)?;
     Ok(export)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plan_conflict_message;
+
+    #[test]
+    fn plan_conflict_detects_revision_and_tab_changes() {
+        let active = ("doc-1".to_string(), 4_u64);
+        assert!(plan_conflict_message("doc-1", 4, "tab-1", Some(&active), "tab-1").is_none());
+        let stale = plan_conflict_message("doc-1", 3, "tab-1", Some(&active), "tab-1")
+            .expect("revision mismatch must conflict");
+        assert!(stale.contains("stale_revision"));
+        assert!(stale.contains("doc-1@3"));
+        assert!(stale.contains("doc-1@4"));
+        assert!(stale.contains("Rewind to the plan checkpoint"));
+        let switched = plan_conflict_message("doc-2", 4, "tab-1", Some(&("doc-2".to_string(), 4)), "tab-2")
+            .expect("tab mismatch must conflict");
+        assert!(switched.contains("tab-1"));
+        assert!(switched.contains("tab-2"));
+    }
 }

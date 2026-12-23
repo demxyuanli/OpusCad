@@ -2,7 +2,8 @@
 
 use harness_cad::{
     BooleanOp, BooleanOperand, CadBuild, CadKind, CadSpec, DocumentHistory, FeatureEdit,
-    FeatureTarget, LoftSection, MirrorPlane, RevolveAxis, SketchConstraint,
+    FeatureTarget, LocalFrame, LoftSection, MirrorPlane, RevolveAxis, SketchConstraint,
+    SketchEntity,
 };
 use serde_json::Value;
 
@@ -195,11 +196,60 @@ pub(crate) fn parse_feature_edit_args(args: &Value) -> Result<(FeatureTarget, Fe
         sections: read_loft_sections(args, "sections")?,
         path: read_profile(args, "path")?,
         ruled: read_bool(args, "ruled")?,
+        entities: read_optional_sketch_entities(args, "entities")?,
+        hole_entities: read_optional_hole_entities(args, "hole_entities")?,
+        path_entities: read_optional_sketch_entities(args, "path_entities")?,
+        frame: read_optional_local_frame(args, "frame")?,
     };
     if edit.is_empty() {
         return Err("no editable parameters were provided".to_string());
     }
     Ok((target, edit))
+}
+
+pub(crate) fn read_optional_sketch_entities(
+    args: &Value,
+    key: &str,
+) -> Result<Option<Vec<SketchEntity>>, String> {
+    let Some(value) = args.get(key) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let entities = serde_json::from_value::<Vec<SketchEntity>>(value.clone())
+        .map_err(|err| format!("argument '{key}' is not a valid sketch entity list: {err}"))?;
+    Ok(Some(entities))
+}
+
+pub(crate) fn read_optional_hole_entities(
+    args: &Value,
+    key: &str,
+) -> Result<Option<Vec<Vec<SketchEntity>>>, String> {
+    let Some(value) = args.get(key) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let loops = serde_json::from_value::<Vec<Vec<SketchEntity>>>(value.clone())
+        .map_err(|err| format!("argument '{key}' is not a valid hole entity list: {err}"))?;
+    Ok(Some(loops))
+}
+
+pub(crate) fn read_optional_local_frame(
+    args: &Value,
+    key: &str,
+) -> Result<Option<LocalFrame>, String> {
+    let Some(value) = args.get(key) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let frame = serde_json::from_value::<LocalFrame>(value.clone())
+        .map_err(|err| format!("argument '{key}' is not a valid local frame: {err}"))?;
+    Ok(Some(frame.validated()?))
 }
 
 pub(crate) fn read_count(args: &Value, key: &str) -> Result<Option<u32>, String> {

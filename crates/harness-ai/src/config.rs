@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::egress::EgressPolicy;
+
 pub const MODE_OPENAI: &str = "openai";
 pub const MODE_LOCAL: &str = "local";
 
@@ -34,6 +36,8 @@ pub struct ProviderConfig {
     pub max_iterations: u32,
     #[serde(default = "default_true")]
     pub confirm_risky_tools: bool,
+    #[serde(default)]
+    pub egress: EgressPolicy,
 }
 
 impl Default for ProviderConfig {
@@ -48,6 +52,7 @@ impl Default for ProviderConfig {
             timeout_secs: 120,
             max_iterations: 24,
             confirm_risky_tools: true,
+            egress: EgressPolicy::default(),
         }
     }
 }
@@ -204,6 +209,10 @@ impl ProviderConfig {
             timeout_secs: input.timeout_secs,
             max_iterations: input.max_iterations,
             confirm_risky_tools: input.confirm_risky_tools,
+            egress: input
+                .egress
+                .clone()
+                .unwrap_or_else(|| self.egress.clone()),
         }
     }
 
@@ -225,6 +234,7 @@ impl ProviderConfig {
             timeout_secs: self.timeout_secs,
             max_iterations: self.max_iterations,
             confirm_risky_tools: self.confirm_risky_tools,
+            egress: self.egress.clone(),
             api_key_set: !key.is_empty(),
             api_key_hint,
             endpoint: self.endpoint(),
@@ -243,6 +253,7 @@ pub struct PublicProviderConfig {
     pub timeout_secs: u64,
     pub max_iterations: u32,
     pub confirm_risky_tools: bool,
+    pub egress: EgressPolicy,
     pub api_key_set: bool,
     pub api_key_hint: String,
     pub endpoint: String,
@@ -264,6 +275,8 @@ pub struct ProviderConfigInput {
     pub max_iterations: u32,
     #[serde(default = "default_true")]
     pub confirm_risky_tools: bool,
+    #[serde(default)]
+    pub egress: Option<EgressPolicy>,
 }
 
 pub fn normalize_mode(value: &str) -> Option<&'static str> {

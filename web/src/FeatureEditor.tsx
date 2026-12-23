@@ -3,19 +3,19 @@ import { useCallback, useEffect, useState } from "react";
 import {
   bindDocumentFeatureParameter,
   editDocumentFeature,
+  previewDocumentFeature,
   unbindDocumentFeatureParameter,
 } from "./api";
 import {
-  BOOLEAN_OPERATIONS,
-  OPERAND_KINDS,
   buildFeatureEdit,
-  defaultSpecDetail,
   initialFeatureForm,
   specFields,
+  validateFeatureEdit,
   type FeatureEditForm,
 } from "./featureEdit";
+import FeatureOperationFields from "./FeatureOperationFields";
 import { tr, useI18n } from "./i18n";
-import { cadFieldLabel, cadModelLabel, verificationCheckLabel } from "./labels";
+import { cadFieldLabel, verificationCheckLabel } from "./labels";
 import type {
   CadSpecDetail,
   FeatureDetail,
@@ -29,11 +29,9 @@ import type {
 type FeatureEditorProps = {
   feature: HistoryFeature;
   bindings?: ParameterBinding[];
-  onUpdated?: (response: ParameterUpdateResponse) => void;
+  onUpdated?: (response: FeatureEditResponse | ParameterUpdateResponse) => void;
   onError: (message: string) => void;
 };
-
-const AXES = ["X", "Y", "Z"] as const;
 
 const BINDABLE_SCALARS = [
   "width",
@@ -106,7 +104,7 @@ function bindableParameters(detail: FeatureDetail | null): string[] {
     return ["thickness"];
   }
   if (detail.op === "wedge") {
-    return ["ltx"];
+    return ["width", "depth", "height", "ltx"];
   }
   if (detail.op === "extrude") {
     return [...constraintParameters(detail.constraints), "height"];
@@ -126,79 +124,56 @@ function bindableParameters(detail: FeatureDetail | null): string[] {
   return [];
 }
 
-function readNumber(raw: string): number | null {
-  if (raw.trim() === "") {
-    return 0;
-  }
-  const value = Number(raw);
-  return Number.isFinite(value) ? value : null;
-}
-
-function VectorInput({
-  label,
-  values,
-  step,
-  onChange,
+function EditResultCard({
+  response,
+  preview,
 }: {
-  label: string;
-  values: [number, number, number];
-  step: number;
-  onChange: (axis: number, value: number) => void;
-}) {
-  return (
-    <div className="feature-vector">
-      <span className="feature-vector-label">{label}</span>
-      <div className="feature-vector-inputs">
-        {AXES.map((axis, index) => (
-          <label key={axis} className="feature-axis">
-            <span>{axis}</span>
-            <input
-              type="number"
-              step={step}
-              value={values[index]}
-              onChange={(event) => {
-                const next = readNumber(event.target.value);
-                if (next !== null) {
-                  onChange(index, next);
-                }
-              }}
-            />
-          </label>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function SpecFields({
-  spec,
-  onChange,
-}: {
-  spec: CadSpecDetail;
-  onChange: (key: string, value: number) => void;
+  response: FeatureEditResponse;
+  preview: boolean;
 }) {
   const { t } = useI18n();
-  const fields = specFields(spec.kind);
+  const passed = response.verification.passed;
   return (
-    <div className="params-fields">
-      {fields.map((field) => (
-        <label key={field.key} className="param-field">
-          <span>{cadFieldLabel(spec.kind, field.key, field.label, t)}</span>
-          <input
-            type="number"
-            min={field.min}
-            max={field.max}
-            step={field.step}
-            value={spec[field.key]}
-            onChange={(event) => {
-              const next = readNumber(event.target.value);
-              if (next !== null) {
-                onChange(field.key, next);
-              }
-            }}
-          />
-        </label>
-      ))}
+    <div className={`edit-verification ${passed ? "pass" : "fail"}`}>
+      <div className="edit-verification-head">
+        <span className={`eval-badge ${passed ? "pass" : "fail"}`}>
+          {preview
+            ? passed
+              ? t("feature.previewPass")
+              : t("feature.verificationFail")
+            : passed
+              ? t("feature.verificationPass")
+              : t("feature.verificationFail")}
+        </span>
+        <span className="edit-verification-title">
+          {preview
+            ? t("feature.previewTitle", { index: response.edited_feature })
+            : t("feature.replayed", { index: response.edited_feature })}
+        </span>
+        <span className="edit-verification-shape">{response.shape}</span>
+      </div>
+      <div className="edit-checks">
+        {response.verification.checks.map((check) => (
+          <span
+            key={check.name}
+            className={`eval-chip ${check.passed ? "is-good" : "is-bad"}`}
+            title={check.detail}
+          >
+            {verificationCheckLabel(check.name, t)}{" "}
+            {check.passed ? t("feature.checkPass") : t("feature.checkFail")}
+          </span>
+        ))}
+        <span className="eval-chip">
+          {t("feature.volumeChip", { value: response.volume.toFixed(3) })}
+        </span>
+        <span className="eval-chip">
+          {t("feature.areaChip", { value: response.surface_area.toFixed(3) })}
+        </span>
+        <span className="eval-chip">
+          {t("feature.featuresChip", { count: response.history.features.length })}
+        </span>
+      </div>
+      {preview ? <div className="feature-edit-hint">{t("feature.previewHint")}</div> : null}
     </div>
   );
 }
@@ -207,72 +182,111 @@ function FeatureEditor({ feature, bindings = [], onUpdated, onError }: FeatureEd
   const { t } = useI18n();
   const detail: FeatureDetail | null = feature.detail ?? null;
   const detailKey = detail ? JSON.stringify(detail) : "";
-  const [form, setForm] = useState<FeatureEditForm>(() => initialFeatureForm(detail));
-  const [busy, setBusy] = useState(false);
+  const currentName = feature.name ?? "";
+  const [form, setForm] = useState<FeatureEditForm>(() => ({
+    ...initialFeatureForm(detail),
+    name: currentName,
+  }));
+  const [busyMode, setBusyMode] = useState<"" | "preview" | "apply">("");
   const [result, setResult] = useState<FeatureEditResponse | null>(null);
+  const [preview, setPreview] = useState<FeatureEditResponse | null>(null);
   const [failure, setFailure] = useState("");
+  const [failureMode, setFailureMode] = useState<"" | "preview" | "apply" | "validation">("");
   const [bindBusy, setBindBusy] = useState("");
   const [bindFailure, setBindFailure] = useState("");
   const [bindExpr, setBindExpr] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    setForm(initialFeatureForm(detail));
+    setForm({ ...initialFeatureForm(detail), name: currentName });
     setFailure("");
-    // detailKey tracks structural changes from status polling without resetting on identical polls
-  }, [detailKey]);
+    setFailureMode("");
+    setResult(null);
+    setPreview(null);
+    // detailKey/currentName track structural changes from polling without resetting on identical polls
+  }, [detailKey, currentName]);
 
-  const updateSpec = useCallback((key: string, value: number) => {
-    setForm((prev) => ({
-      ...prev,
-      spec: { ...prev.spec, [key]: value } as CadSpecDetail,
-    }));
-  }, []);
+  useEffect(() => {
+    setPreview(null);
+    setResult(null);
+    setFailure("");
+    setFailureMode("");
+  }, [form]);
 
-  const updateEdgesText = useCallback((edgesText: string) => {
-    setForm((prev) => ({ ...prev, edgesText }));
-  }, []);
-
-  const updateVector = useCallback(
-    (field: "translate" | "rotateDeg", axis: number, value: number) => {
-      setForm((prev) => {
-        const source = prev[field];
-        const next: [number, number, number] = [source[0], source[1], source[2]];
-        next[axis] = value;
-        return { ...prev, [field]: next };
-      });
-    },
-    [],
-  );
-
-  const changeOperandKind = useCallback((nextKind: string) => {
-    setForm((prev) => ({
-      ...prev,
-      operandKind: nextKind,
-      spec: defaultSpecDetail(nextKind),
-    }));
-  }, []);
-
-  const handleApply = useCallback(() => {
+  const buildEdit = useCallback(() => {
     if (!detail || !feature.editable) {
+      return null;
+    }
+    const invalid = validateFeatureEdit(detail, form);
+    if (invalid) {
+      setResult(null);
+      setPreview(null);
+      setFailureMode("validation");
+      setFailure(invalid);
+      return null;
+    }
+    try {
+      return buildFeatureEdit(detail, form);
+    } catch (error) {
+      setResult(null);
+      setPreview(null);
+      setFailureMode("validation");
+      setFailure(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }, [detail, feature.editable, form]);
+
+  const handlePreview = useCallback(() => {
+    const edit = buildEdit();
+    if (!edit) {
       return;
     }
-    const edit = buildFeatureEdit(detail, form);
-    setBusy(true);
+    setBusyMode("preview");
     setFailure("");
+    setFailureMode("");
     onError("");
-    editDocumentFeature(feature.index, edit)
-      .then((response) => setResult(response))
+    setResult(null);
+    previewDocumentFeature(feature.index, edit)
+      .then((response) => {
+        setPreview(response);
+      })
       .catch((error) => {
-        setResult(null);
+        setPreview(null);
+        setFailureMode("preview");
         setFailure(String(error));
       })
-      .finally(() => setBusy(false));
-  }, [detail, feature.editable, feature.index, form, onError]);
+      .finally(() => setBusyMode(""));
+  }, [buildEdit, feature.index, onError]);
+
+  const handleApply = useCallback(() => {
+    const edit = buildEdit();
+    if (!edit) {
+      return;
+    }
+    setBusyMode("apply");
+    setFailure("");
+    setFailureMode("");
+    onError("");
+    setPreview(null);
+    editDocumentFeature(feature.index, edit)
+      .then((response) => {
+        setResult(response);
+        onUpdated?.(response);
+      })
+      .catch((error) => {
+        setResult(null);
+        setFailureMode("apply");
+        setFailure(String(error));
+      })
+      .finally(() => setBusyMode(""));
+  }, [buildEdit, feature.index, onError, onUpdated]);
 
   const handleReset = useCallback(() => {
-    setForm(initialFeatureForm(detail));
+    setForm({ ...initialFeatureForm(detail), name: currentName });
     setFailure("");
-  }, [detail]);
+    setFailureMode("");
+    setResult(null);
+    setPreview(null);
+  }, [currentName, detail]);
 
   const runBinding = useCallback(
     (key: string, action: () => Promise<ParameterUpdateResponse>, onDone?: () => void) => {
@@ -320,6 +334,7 @@ function FeatureEditor({ feature, bindings = [], onUpdated, onError }: FeatureEd
     return <div className="empty-state">{t("feature.unavailable")}</div>;
   }
 
+  const busy = busyMode !== "";
   const verificationFailed = failure.startsWith("geometry verification failed");
   const scalars = bindableParameters(detail);
   const specKind =
@@ -327,7 +342,9 @@ function FeatureEditor({ feature, bindings = [], onUpdated, onError }: FeatureEd
       ? detail.spec.kind
       : detail.op === "boolean"
         ? detail.operand.spec.kind
-        : "";
+        : detail.op === "wedge"
+          ? "wedge"
+          : "";
 
   return (
     <div className="feature-editor">
@@ -342,334 +359,35 @@ function FeatureEditor({ feature, bindings = [], onUpdated, onError }: FeatureEd
         <div className="sandbox-empty">{t("feature.importReadonly")}</div>
       ) : (
         <>
-          {detail.op === "primitive" ? (
-            <SpecFields spec={form.spec} onChange={updateSpec} />
-          ) : null}
-          {detail.op === "boolean" ? (
-            <>
-              <div className="feature-edit-row">
-                <label className="param-field">
-                  <span>{t("feature.operation")}</span>
-                  <select
-                    className="param-select"
-                    value={form.operation}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, operation: event.target.value }))
-                    }
-                  >
-                    {BOOLEAN_OPERATIONS.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {tr(t, `boolean.${item.id}`, item.label)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="param-field">
-                  <span>{t("feature.operand")}</span>
-                  <select
-                    className="param-select"
-                    value={form.operandKind}
-                    onChange={(event) => changeOperandKind(event.target.value)}
-                  >
-                    {OPERAND_KINDS.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {cadModelLabel(item.id, item.label, t)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <SpecFields spec={form.spec} onChange={updateSpec} />
-              <div className="feature-vectors">
-                <VectorInput
-                  label={t("feature.operandOffset")}
-                  values={form.translate}
-                  step={0.1}
-                  onChange={(axis, value) => updateVector("translate", axis, value)}
-                />
-                <VectorInput
-                  label={t("feature.operandRotation")}
-                  values={form.rotateDeg}
-                  step={5}
-                  onChange={(axis, value) => updateVector("rotateDeg", axis, value)}
-                />
-              </div>
-            </>
-          ) : null}
-          {detail.op === "transform" ? (
-            <div className="feature-vectors">
-              <VectorInput
-                label={t("feature.translate")}
-                values={form.translate}
-                step={0.1}
-                onChange={(axis, value) => updateVector("translate", axis, value)}
-              />
-              <VectorInput
-                label={t("feature.rotate")}
-                values={form.rotateDeg}
-                step={5}
-                onChange={(axis, value) => updateVector("rotateDeg", axis, value)}
-              />
-            </div>
-          ) : null}
-          {detail.op === "extrude" || detail.op === "revolve" || detail.op === "path_sweep" ? (
-            <>
-              <div className="feature-edit-row">
-                <label className="param-field">
-                  <span>{t("feature.plane")}</span>
-                  <select
-                    className="param-select"
-                    value={form.plane}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        plane: event.target.value as "xy" | "yz" | "zx",
-                      }))
-                    }
-                  >
-                    <option value="xy">XY</option>
-                    <option value="yz">YZ</option>
-                    <option value="zx">ZX</option>
-                  </select>
-                </label>
-                <label className="param-field">
-                  <span>{t("feature.sketchOperation")}</span>
-                  <select
-                    className="param-select"
-                    value={form.sketchOperation}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        sketchOperation: event.target.value,
-                      }))
-                    }
-                  >
-                    {BOOLEAN_OPERATIONS.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {tr(t, `boolean.${item.id}`, item.label)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {detail.op === "extrude" ? (
-                  <label className="param-field">
-                    <span>{t("feature.extrudeHeight")}</span>
-                    <input
-                      type="number"
-                      min={0.01}
-                      step={0.1}
-                      value={form.extrudeHeight}
-                      onChange={(event) => {
-                        const next = readNumber(event.target.value);
-                        if (next !== null) {
-                          setForm((prev) => ({ ...prev, extrudeHeight: next }));
-                        }
-                      }}
-                    />
-                  </label>
-                ) : null}
-                {detail.op === "revolve" ? (
-                  <>
-                    <label className="param-field">
-                      <span>{t("feature.revolveAxis")}</span>
-                      <select
-                        className="param-select"
-                        value={form.revolveAxis}
-                        onChange={(event) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            revolveAxis: event.target.value as "x" | "y" | "z",
-                          }))
-                        }
-                      >
-                        <option value="x">X</option>
-                        <option value="y">Y</option>
-                        <option value="z">Z</option>
-                      </select>
-                    </label>
-                    <label className="param-field">
-                      <span>{t("feature.angleDeg")}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={360}
-                        step={5}
-                        value={form.angleDeg}
-                        onChange={(event) => {
-                          const next = readNumber(event.target.value);
-                          if (next !== null) {
-                            setForm((prev) => ({ ...prev, angleDeg: next }));
-                          }
-                        }}
-                      />
-                    </label>
-                  </>
-                ) : null}
-                {detail.op === "path_sweep" ? (
-                  <label className="param-field">
-                    <span>{t("feature.ruled")}</span>
-                    <input
-                      type="checkbox"
-                      checked={form.ruled}
-                      onChange={(event) =>
-                        setForm((prev) => ({ ...prev, ruled: event.target.checked }))
-                      }
-                    />
-                  </label>
-                ) : null}
-              </div>
-              <label className="param-field">
-                <span>{t("feature.profile")}</span>
-                <textarea
-                  className="feature-profile-input"
-                  rows={4}
-                  value={form.profileText}
-                  placeholder="0, 0; 2, 0; 2, 2; 0, 2"
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, profileText: event.target.value }))
-                  }
-                />
-              </label>
-              <label className="param-field">
-                <span>{t("feature.holes")}</span>
-                <textarea
-                  className="feature-profile-input"
-                  rows={3}
-                  value={form.holesText}
-                  placeholder="1, 1; 2, 1; 2, 2; 1, 2 | 3, 1; 4, 1; 4, 2; 3, 2"
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, holesText: event.target.value }))
-                  }
-                />
-              </label>
-              {detail.op === "path_sweep" ? (
-                <label className="param-field">
-                  <span>{t("feature.path")}</span>
-                  <textarea
-                    className="feature-profile-input"
-                    rows={3}
-                    value={form.pathText}
-                    placeholder="0, 0; 4, 0"
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, pathText: event.target.value }))
-                    }
-                  />
-                </label>
-              ) : null}
-              <label className="param-field">
-                <span>{t("feature.constraints")}</span>
-                <textarea
-                  className="feature-profile-input"
-                  rows={4}
-                  value={form.constraintsText}
-                  placeholder='[{"kind":"length","edge":0,"value":4}]'
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, constraintsText: event.target.value }))
-                  }
-                />
-              </label>
-            </>
-          ) : null}
-          {detail.op === "loft" ? (
-            <>
-              <div className="feature-edit-row">
-                <label className="param-field">
-                  <span>{t("feature.plane")}</span>
-                  <select
-                    className="param-select"
-                    value={form.plane}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        plane: event.target.value as "xy" | "yz" | "zx",
-                      }))
-                    }
-                  >
-                    <option value="xy">XY</option>
-                    <option value="yz">YZ</option>
-                    <option value="zx">ZX</option>
-                  </select>
-                </label>
-                <label className="param-field">
-                  <span>{t("feature.sketchOperation")}</span>
-                  <select
-                    className="param-select"
-                    value={form.sketchOperation}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        sketchOperation: event.target.value,
-                      }))
-                    }
-                  >
-                    {BOOLEAN_OPERATIONS.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {tr(t, `boolean.${item.id}`, item.label)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="param-field">
-                  <span>{t("feature.ruled")}</span>
-                  <input
-                    type="checkbox"
-                    checked={form.ruled}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, ruled: event.target.checked }))
-                    }
-                  />
-                </label>
-              </div>
-              <label className="param-field">
-                <span>{t("feature.sections")}</span>
-                <textarea
-                  className="feature-profile-input"
-                  rows={8}
-                  value={form.sectionsText}
-                  placeholder='[{"offset":0,"profile":[[0,0],[2,0],[2,2],[0,2]]}]'
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, sectionsText: event.target.value }))
-                  }
-                />
-              </label>
-            </>
-          ) : null}
-          {detail.op === "fillet" ? (
-            <div className="feature-edit-row">
-              <label className="param-field">
-                <span>{t("feature.radius")}</span>
-                <input
-                  type="number"
-                  min={0.01}
-                  step={0.05}
-                  value={form.spec.radius}
-                  onChange={(event) => {
-                    const next = readNumber(event.target.value);
-                    if (next !== null) {
-                      updateSpec("radius", next);
-                    }
-                  }}
-                />
-              </label>
-              <label className="param-field">
-                <span>{t("feature.edgeIndices")}</span>
-                <input
-                  type="text"
-                  value={form.edgesText}
-                  placeholder="0, 1"
-                  onChange={(event) => updateEdgesText(event.target.value)}
-                />
-              </label>
-            </div>
-          ) : null}
+          <label className="param-field feature-name-field">
+            <span>{t("feature.name")}</span>
+            <input
+              type="text"
+              value={form.name}
+              placeholder={currentName || feature.label}
+              aria-label={t("feature.nameAria")}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, name: event.target.value }))
+              }
+            />
+          </label>
+          <FeatureOperationFields detail={detail} form={form} setForm={setForm} />
           <div className="feature-edit-actions">
+            <button
+              type="button"
+              className="sandbox-button"
+              onClick={handlePreview}
+              disabled={busy}
+            >
+              {busyMode === "preview" ? t("feature.previewing") : t("feature.preview")}
+            </button>
             <button
               type="button"
               className="sandbox-button primary"
               onClick={handleApply}
               disabled={busy}
             >
-              {busy ? t("feature.applying") : t("feature.apply")}
+              {busyMode === "apply" ? t("feature.applying") : t("feature.apply")}
             </button>
             <button
               type="button"
@@ -741,43 +459,17 @@ function FeatureEditor({ feature, bindings = [], onUpdated, onError }: FeatureEd
           {bindFailure ? <div className="inline-error">{bindFailure}</div> : null}
         </div>
       ) : null}
-      {result ? (
-        <div className="edit-verification pass">
-          <div className="edit-verification-head">
-            <span className="eval-badge pass">{t("feature.verificationPass")}</span>
-            <span className="edit-verification-title">
-              {t("feature.replayed", { index: result.edited_feature })}
-            </span>
-            <span className="edit-verification-shape">{result.shape}</span>
-          </div>
-          <div className="edit-checks">
-            {result.verification.checks.map((check) => (
-              <span
-                key={check.name}
-                className={`eval-chip ${check.passed ? "is-good" : "is-bad"}`}
-                title={check.detail}
-              >
-                {verificationCheckLabel(check.name, t)}{" "}
-                {check.passed ? t("feature.checkPass") : t("feature.checkFail")}
-              </span>
-            ))}
-            <span className="eval-chip">
-              {t("feature.volumeChip", { value: result.volume.toFixed(3) })}
-            </span>
-            <span className="eval-chip">
-              {t("feature.areaChip", { value: result.surface_area.toFixed(3) })}
-            </span>
-            <span className="eval-chip">
-              {t("feature.featuresChip", { count: result.history.features.length })}
-            </span>
-          </div>
-        </div>
-      ) : null}
+      {preview ? <EditResultCard response={preview} preview /> : null}
+      {result ? <EditResultCard response={result} preview={false} /> : null}
       {failure ? (
         <div className="edit-verification fail">
           <div className="edit-verification-head">
             <span className="eval-badge fail">
-              {verificationFailed ? t("feature.verificationFail") : t("feature.editFailed")}
+              {failureMode === "preview"
+                ? t("feature.previewFail")
+                : verificationFailed
+                  ? t("feature.verificationFail")
+                  : t("feature.editFailed")}
             </span>
             <span className="edit-verification-title">
               {t("feature.unchanged", { index: feature.index })}

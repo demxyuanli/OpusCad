@@ -1,9 +1,21 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { configureProvider, testProvider } from "./api";
 import { useI18n } from "./i18n";
-import type { ProviderConfigInput, ProviderProbe, PublicProviderConfig } from "./types";
+import { useModalFocus } from "./useModalFocus";
+import type { EgressPolicy, ProviderConfigInput, ProviderProbe, PublicProviderConfig } from "./types";
+
+const DEFAULT_EGRESS: EgressPolicy = {
+  include_document_summary: true,
+  include_feature_list: true,
+  include_parameters: true,
+  include_file_list: false,
+  include_screenshots: false,
+  include_selection: true,
+  redact_paths: true,
+  redact_emails: true,
+};
 
 type ProviderSettingsProps = {
   config: PublicProviderConfig | null;
@@ -22,6 +34,7 @@ type FormState = {
   timeoutSecs: string;
   maxIterations: string;
   confirmRiskyTools: boolean;
+  egress: EgressPolicy;
 };
 
 const PRESETS = [
@@ -58,6 +71,7 @@ function initialState(config: PublicProviderConfig | null): FormState {
     timeoutSecs: String(config?.timeout_secs ?? 120),
     maxIterations: String(config?.max_iterations ?? 24),
     confirmRiskyTools: config?.confirm_risky_tools ?? true,
+    egress: config?.egress ? { ...config.egress } : { ...DEFAULT_EGRESS },
   };
 }
 
@@ -69,16 +83,7 @@ function ProviderSettings({ config, onClose, onSaved }: ProviderSettingsProps) {
   const [probe, setProbe] = useState<ProviderProbe | null>(null);
   const [testError, setTestError] = useState("");
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  const modalRef = useModalFocus<HTMLFormElement>(onClose);
 
   const resetProbe = () => {
     setProbe(null);
@@ -88,6 +93,14 @@ function ProviderSettings({ config, onClose, onSaved }: ProviderSettingsProps) {
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     resetProbe();
     setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const updateEgress = <K extends keyof EgressPolicy>(key: K, value: EgressPolicy[K]) => {
+    resetProbe();
+    setForm((current) => ({
+      ...current,
+      egress: { ...current.egress, [key]: value },
+    }));
   };
 
   const applyPreset = (preset: (typeof PRESETS)[number]) => {
@@ -120,6 +133,7 @@ function ProviderSettings({ config, onClose, onSaved }: ProviderSettingsProps) {
       timeout_secs: Math.round(timeoutSecs),
       max_iterations: Math.round(maxIterations),
       confirm_risky_tools: form.confirmRiskyTools,
+      egress: form.egress,
     };
   };
 
@@ -178,7 +192,15 @@ function ProviderSettings({ config, onClose, onSaved }: ProviderSettingsProps) {
         }
       }}
     >
-      <form className="provider-modal" onSubmit={handleSubmit}>
+      <form
+        ref={modalRef}
+        className="provider-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("provider.modalTitle")}
+        tabIndex={-1}
+        onSubmit={handleSubmit}
+      >
         <div className="provider-modal-head">
           <div>
             <div className="provider-modal-title">{t("provider.modalTitle")}</div>
@@ -338,6 +360,35 @@ function ProviderSettings({ config, onClose, onSaved }: ProviderSettingsProps) {
           <div className="provider-hint">{t("provider.confirmHint")}</div>
         </div>
 
+        <div className="provider-egress-block">
+          <div className="provider-egress-title">{t("provider.egressTitle")}</div>
+          <div className="provider-hint">{t("provider.egressHint")}</div>
+          <div className="provider-egress-grid">
+            {(
+              [
+                ["include_document_summary", "provider.egressDocument"],
+                ["include_feature_list", "provider.egressFeatures"],
+                ["include_parameters", "provider.egressParameters"],
+                ["include_selection", "provider.egressSelection"],
+                ["include_file_list", "provider.egressFiles"],
+                ["include_screenshots", "provider.egressScreenshots"],
+                ["redact_paths", "provider.egressRedactPaths"],
+                ["redact_emails", "provider.egressRedactEmails"],
+              ] as const
+            ).map(([key, labelKey]) => (
+              <label className="provider-check" key={key}>
+                <input
+                  type="checkbox"
+                  checked={form.egress[key]}
+                  onChange={(event) => updateEgress(key, event.target.checked)}
+                />
+                <span>{t(labelKey)}</span>
+              </label>
+            ))}
+          </div>
+          <div className="provider-hint">{t("provider.credentialStoreHint")}</div>
+        </div>
+
         <div className="provider-endpoint">
           <span>POST</span>
           <code>
@@ -360,8 +411,16 @@ function ProviderSettings({ config, onClose, onSaved }: ProviderSettingsProps) {
           </div>
         ) : null}
 
-        {testError ? <div className="agent-error">{testError}</div> : null}
-        {error ? <div className="agent-error">{error}</div> : null}
+        {testError ? (
+          <div className="agent-error" role="alert">
+            {testError}
+          </div>
+        ) : null}
+        {error ? (
+          <div className="agent-error" role="alert">
+            {error}
+          </div>
+        ) : null}
 
         <div className="provider-modal-foot">
           <button

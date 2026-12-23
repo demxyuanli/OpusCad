@@ -2,8 +2,11 @@
 
 use occt_core::gp::{GpAx1, GpAx2, GpAx3, GpDir, GpPln, GpPnt, GpTrsf, GpVec};
 
-use super::{LoftSection, MirrorPlane, Plane, RevolveAxis};
-use crate::sketch::{solve_sketch_profile, validate_constraints, SketchConstraint};
+use super::{LocalFrame, LoftSection, MirrorPlane, Plane, RevolveAxis};
+use crate::sketch::{
+    sketch_entities_to_path, sketch_entities_to_profile, solve_sketch_profile, validate_constraints,
+    SketchConstraint, SketchEntity,
+};
 
 pub(crate) const MIN_PROFILE_POINTS: usize = 3;
 pub(crate) const MAX_PROFILE_POINTS: usize = 256;
@@ -273,6 +276,48 @@ pub(crate) fn normalize_constrained_profile(
     normalize_sketch_profile(&solved)
 }
 
+/// Resolve entity-defined sketch loops (or raw profile points) and solve
+/// constraints on the resolved loop.
+pub(crate) fn resolve_sketch_profile(
+    raw: &[[f64; 2]],
+    constraints: &[SketchConstraint],
+    entities: &[SketchEntity],
+) -> Result<Vec<[f64; 2]>, String> {
+    if entities.is_empty() {
+        return normalize_constrained_profile(raw, constraints);
+    }
+    let resolved = sketch_entities_to_profile(entities)?;
+    normalize_constrained_profile(&resolved, constraints)
+}
+
+pub(crate) fn resolve_sketch_holes(
+    outer: &[[f64; 2]],
+    raw_holes: &[Vec<[f64; 2]>],
+    hole_entities: &[Vec<SketchEntity>],
+) -> Result<Vec<Vec<[f64; 2]>>, String> {
+    if hole_entities.is_empty() {
+        return normalize_sketch_holes(outer, raw_holes);
+    }
+    let mut loops = Vec::with_capacity(hole_entities.len());
+    for (index, entities) in hole_entities.iter().enumerate() {
+        let resolved = sketch_entities_to_profile(entities)
+            .map_err(|err| format!("hole entity loop {}: {err}", index + 1))?;
+        loops.push(resolved);
+    }
+    normalize_sketch_holes(outer, &loops)
+}
+
+pub(crate) fn resolve_sketch_path(
+    raw: &[[f64; 2]],
+    path_entities: &[SketchEntity],
+) -> Result<Vec<[f64; 2]>, String> {
+    if path_entities.is_empty() {
+        return normalize_sketch_path(raw);
+    }
+    let resolved = sketch_entities_to_path(path_entities)?;
+    normalize_sketch_path(&resolved)
+}
+
 pub(crate) fn normalize_sketch_path(raw: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, String> {
     if raw.len() < MIN_PATH_POINTS {
         return Err(format!(
@@ -460,16 +505,49 @@ pub(crate) fn validate_revolve(
     Ok(())
 }
 
-/// Build the OCCT plane frame for a sketch plane through the origin.
-pub(crate) fn sketch_plane(plane: Plane) -> Result<GpPln, String> {
-    let normal = plane.normal();
-    let (u_axis, _) = plane.axes();
-    let direction = u_axis.direction();
-    let z_dir = GpDir::new(normal[0], normal[1], normal[2])
-        .map_err(|err| format!("invalid sketch plane {} normal: {err}", plane.title()))?;
-    let x_dir = GpDir::new(direction[0], direction[1], direction[2])
-        .map_err(|err| format!("invalid sketch plane {} x axis: {err}", plane.title()))?;
-    let ax3 = GpAx3::new(GpPnt::zero(), z_dir, &x_dir)
+/// Default local frame for an origin plane.
+pub(crate) fn default_plane_frame(plane: Plane) -> LocalFrame {
+    let (u_axis, v_axis) = plane.axes();
+    LocalFrame {
+        origin: [0.0, 0.0, 0.0],
+        u_axis: u_axis.direction(),
+        v_axis: v_axis.direction(),
+    }
+}
+
+/// Resolve a sketch frame from an origin plane plus an optional local frame.
+pub(crate) fn resolved_frame(
+    plane: Plane,
+    frame: Option<&LocalFrame>,
+) -> Result<LocalFrame, String> {
+    match frame {
+        Some(frame) => frame.validated(),
+        None => Ok(default_plane_frame(plane)),
+    }
+}
+
+/// Build the OCCT plane frame for an origin plane and optional local frame.
+pub(crate) fn sketch_plane_with_frame(
+    plane: Plane,
+    frame: Option<&LocalFrame>,
+) -> Result<GpPln, String> {
+    let resolved = resolved_frame(plane, frame)?;
+    let normal = resolved.normal();
+    let z_dir = GpDir::new(normal[0], normal[1], normal[2]).map_err(|err| {
+        format!("invalid sketch plane {} normal: {err}", plane.title())
+    })?;
+    let x_dir = GpDir::new(
+        resolved.u_axis[0],
+        resolved.u_axis[1],
+        resolved.u_axis[2],
+    )
+    .map_err(|err| format!("invalid sketch plane {} x axis: {err}", plane.title()))?;
+    let origin = GpPnt::new(
+        resolved.origin[0],
+        resolved.origin[1],
+        resolved.origin[2],
+    );
+    let ax3 = GpAx3::new(origin, z_dir, &x_dir)
         .map_err(|err| format!("failed to build {} sketch plane: {err}", plane.title()))?;
     Ok(GpPln::new(ax3))
 }
@@ -480,6 +558,39 @@ pub(crate) fn revolve_axis(axis: RevolveAxis) -> Result<GpAx1, String> {
     let dir = GpDir::new(x, y, z)
         .map_err(|err| format!("invalid revolve axis {}: {err}", axis.title()))?;
     Ok(GpAx1::new(GpPnt::zero(), dir))
+}
+
+/// Build the revolution axis line in a sketch plane/local frame. The axis
+/// passes through the frame origin and follows the matching in-plane local axis.
+pub(crate) fn revolve_axis_with_frame(
+    plane: Plane,
+    frame: Option<&LocalFrame>,
+    axis: RevolveAxis,
+) -> Result<GpAx1, String> {
+    let Some(frame) = frame else {
+        return revolve_axis(axis);
+    };
+    let resolved = frame.validated()?;
+    let (u_axis, v_axis) = plane.axes();
+    let direction = if axis == u_axis {
+        resolved.u_axis
+    } else if axis == v_axis {
+        resolved.v_axis
+    } else {
+        return Err(format!(
+            "revolve axis {} must lie in the {} sketch plane",
+            axis.title(),
+            plane.title()
+        ));
+    };
+    let dir = GpDir::new(direction[0], direction[1], direction[2])
+        .map_err(|err| format!("invalid revolve axis {}: {err}", axis.title()))?;
+    let origin = GpPnt::new(
+        resolved.origin[0],
+        resolved.origin[1],
+        resolved.origin[2],
+    );
+    Ok(GpAx1::new(origin, dir))
 }
 
 /// Build a transform that mirrors across the plane through the origin.

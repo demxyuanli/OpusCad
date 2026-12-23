@@ -10,6 +10,7 @@ import {
 } from "./cad";
 import DocumentParameters from "./DocumentParameters";
 import FeatureEditor from "./FeatureEditor";
+import InlineConfirmBar from "./InlineConfirmBar";
 import { useI18n } from "./i18n";
 import { cadFieldLabel, cadModelLabel } from "./labels";
 import type { DocumentHistory, ViewportStatus } from "./types";
@@ -28,13 +29,35 @@ function ParametersPanel({ status, onError }: ParametersPanelProps) {
   const [kind, setKind] = useState("box");
   const [table, setTable] = useState<Record<string, CadParams>>(createParamTable);
   const [busy, setBusy] = useState(false);
+  const [pendingReplace, setPendingReplace] = useState<{
+    targetKind: string;
+    params: CadParams;
+  } | null>(null);
   const timerRef = useRef<number | null>(null);
   const lastShapeRef = useRef("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   useEffect(() => {
-    setOverrideHistory(status.history);
-  }, [status.history]);
+    if (!overrideHistory) {
+      return;
+    }
+    // The 300ms poll is read-only and can carry a response that was in flight
+    // before the mutation committed. Only drop the optimistic history once the
+    // server poll has caught up to it; a stale poll must not overwrite it.
+    if (JSON.stringify(status.history) === JSON.stringify(overrideHistory)) {
+      setOverrideHistory(null);
+    }
+  }, [status.history, overrideHistory]);
+
+  useEffect(() => {
+    if (!overrideHistory) {
+      return;
+    }
+    // Safety bound: polls arrive every ~300ms, so after 2s the server state is
+    // certainly current. Re-sync even if the two histories never compare equal.
+    const timer = window.setTimeout(() => setOverrideHistory(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [overrideHistory]);
 
   useEffect(() => {
     if (!cad.active || !cad.kind) {
@@ -68,7 +91,14 @@ function ParametersPanel({ status, onError }: ParametersPanelProps) {
   );
 
   const apply = useCallback(
-    (targetKind: string, params: CadParams) => {
+    (targetKind: string, params: CadParams, force = false) => {
+      const destructive =
+        cad.active && (cad.kind !== targetKind || features.length > 1);
+      if (destructive && !force) {
+        setPendingReplace({ targetKind, params });
+        return;
+      }
+      setPendingReplace(null);
       setBusy(true);
       setCadShape(toSpecInput(targetKind, params))
         .then(() => onError(""))
@@ -78,8 +108,24 @@ function ParametersPanel({ status, onError }: ParametersPanelProps) {
         })
         .finally(() => setBusy(false));
     },
-    [onError],
+    [cad.active, cad.kind, features.length, onError],
   );
+
+  const cancelReplace = useCallback(() => {
+    setPendingReplace(null);
+    if (cad.active && cad.kind) {
+      setKind(cad.kind);
+    }
+  }, [cad.active, cad.kind]);
+
+  const confirmReplace = useCallback(() => {
+    if (!pendingReplace) {
+      return;
+    }
+    const next = pendingReplace;
+    setPendingReplace(null);
+    apply(next.targetKind, next.params, true);
+  }, [apply, pendingReplace]);
 
   const selectModel = useCallback(
     (modelId: string) => {
@@ -188,6 +234,24 @@ function ParametersPanel({ status, onError }: ParametersPanelProps) {
         </div>
       </div>
       <div className="params-right">
+        {pendingReplace ? (
+          <InlineConfirmBar
+            className="params-replace-confirm"
+            title={t("params.replaceConfirmTitle")}
+            message={t("params.replaceConfirmMessage", {
+              kind: cadModelLabel(
+                pendingReplace.targetKind,
+                activeModel.title,
+                t,
+              ),
+            })}
+            cancelLabel={t("confirm.cancel")}
+            confirmLabel={t("params.replaceConfirmAction")}
+            disabled={busy}
+            onCancel={cancelReplace}
+            onConfirm={confirmReplace}
+          />
+        ) : null}
         <DocumentParameters
           history={history}
           onUpdated={(response) => setOverrideHistory(response.history)}

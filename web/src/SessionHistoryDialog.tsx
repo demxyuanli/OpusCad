@@ -4,6 +4,7 @@ import InlineConfirmBar from "./InlineConfirmBar";
 import { useI18n } from "./i18n";
 import type { SessionBackupInfo, SessionHistory, SessionSearchHit } from "./types";
 import { useInlineConfirm } from "./useInlineConfirm";
+import { useModalFocus } from "./useModalFocus";
 
 type SessionHistoryDialogProps = {
   history: SessionHistory | null;
@@ -13,6 +14,8 @@ type SessionHistoryDialogProps = {
   searchBusy: boolean;
   backups: SessionBackupInfo[];
   sending: boolean;
+  errorText?: string;
+  notice?: string;
   onClose: () => void;
   onRefresh: () => void;
   onSearch: (query: string) => void;
@@ -55,6 +58,8 @@ export default function SessionHistoryDialog({
   searchBusy,
   backups,
   sending,
+  errorText,
+  notice,
   onClose,
   onRefresh,
   onSearch,
@@ -115,16 +120,13 @@ export default function SessionHistoryDialog({
     }
   }, [archived, backups, cancelConfirm, history, pendingConfirm]);
 
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || pendingConfirm) {
-        return;
-      }
+  const modalRef = useModalFocus<HTMLDivElement>(() => {
+    if (pendingConfirm) {
+      cancelConfirm();
+    } else {
       onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, pendingConfirm]);
+    }
+  });
 
   const handleRestore = (id: string) => {
     cancelConfirm();
@@ -221,10 +223,12 @@ export default function SessionHistoryDialog({
       }}
     >
       <div
+        ref={modalRef}
         className="session-modal"
         role="dialog"
         aria-modal="true"
         aria-label={t("session.title")}
+        tabIndex={-1}
       >
         <div className="provider-modal-head">
           <div>
@@ -235,6 +239,17 @@ export default function SessionHistoryDialog({
             {t("session.close")}
           </button>
         </div>
+
+        {errorText ? (
+          <div className="agent-error" role="alert">
+            {errorText}
+          </div>
+        ) : null}
+        {notice ? (
+          <div className="context-banner notice" role="status">
+            {notice}
+          </div>
+        ) : null}
 
         <div className="session-active-row">
           <div className="session-row-main">

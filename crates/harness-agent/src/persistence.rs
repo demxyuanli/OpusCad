@@ -31,7 +31,13 @@ pub fn save_session(
     snapshot: &HarnessSnapshot,
     messages: &[ChatMessage],
 ) -> Result<String, String> {
-    session_db::save_active_session(dir, snapshot, messages)
+    let result = session_db::save_active_session(dir, snapshot, messages);
+    crate::logging::log_with_current(
+        "session.persisted",
+        "session snapshot persisted",
+        if result.is_ok() { "succeeded" } else { "failed" },
+    );
+    result
 }
 
 pub fn load_session(dir: &Path) -> Result<Option<(HarnessSnapshot, Vec<ChatMessage>)>, String> {

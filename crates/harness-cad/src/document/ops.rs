@@ -2,11 +2,11 @@
 
 use super::{format_feature_id, CadDocument};
 use crate::feature::{
-    is_identity_transform, normalize_constrained_profile, normalize_loft_sections,
-    normalize_sketch_holes, normalize_sketch_path, validate_chamfer, validate_extrude,
-    validate_fillet, validate_multi_transform, validate_revolve, validate_shell, BooleanOp,
-    BooleanOperand, Feature, FeatureEdit, FeatureTarget, HistoryFeature, LoftSection, Plane,
-    RevolveAxis, SketchConstraint,
+    is_identity_transform, normalize_loft_sections, resolve_sketch_holes, resolve_sketch_path,
+    resolve_sketch_profile, validate_chamfer, validate_extrude, validate_fillet,
+    validate_multi_transform, validate_revolve, validate_shell, BooleanOp, BooleanOperand,
+    Feature, FeatureEdit, FeatureTarget, HistoryFeature, LoftSection, LocalFrame, Plane,
+    RevolveAxis, SketchConstraint, SketchEntity,
 };
 use crate::io::{ExportFormat, ExportInfo};
 use crate::model::build_from_shape;
@@ -146,8 +146,39 @@ impl CadDocument {
         operation: BooleanOp,
         height: f64,
     ) -> Result<(), String> {
-        let profile = normalize_constrained_profile(&profile, &constraints)?;
-        let holes = normalize_sketch_holes(&profile, &holes)?;
+        self.apply_extrude_sketch(
+            plane,
+            profile,
+            holes,
+            constraints,
+            Vec::new(),
+            Vec::new(),
+            None,
+            operation,
+            height,
+        )
+    }
+
+    /// Append an extruded sketch supporting entity-defined loops and a local
+    /// sketch coordinate system.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_extrude_sketch(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        entities: Vec<SketchEntity>,
+        hole_entities: Vec<Vec<SketchEntity>>,
+        frame: Option<LocalFrame>,
+        operation: BooleanOp,
+        height: f64,
+    ) -> Result<(), String> {
+        if let Some(frame) = &frame {
+            frame.validated()?;
+        }
+        let profile = resolve_sketch_profile(&profile, &constraints, &entities)?;
+        let holes = resolve_sketch_holes(&profile, &holes, &hole_entities)?;
         validate_extrude(height)?;
         let mut features = self.features.clone();
         features.push(Feature::Extrude {
@@ -155,6 +186,9 @@ impl CadDocument {
             profile,
             holes,
             constraints,
+            entities,
+            hole_entities,
+            frame,
             operation,
             height,
         });
@@ -192,8 +226,41 @@ impl CadDocument {
         axis: RevolveAxis,
         angle_deg: f64,
     ) -> Result<(), String> {
-        let profile = normalize_constrained_profile(&profile, &constraints)?;
-        let holes = normalize_sketch_holes(&profile, &holes)?;
+        self.apply_revolve_sketch(
+            plane,
+            profile,
+            holes,
+            constraints,
+            Vec::new(),
+            Vec::new(),
+            None,
+            operation,
+            axis,
+            angle_deg,
+        )
+    }
+
+    /// Append a revolved sketch supporting entity-defined loops and a local
+    /// sketch coordinate system.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_revolve_sketch(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        entities: Vec<SketchEntity>,
+        hole_entities: Vec<Vec<SketchEntity>>,
+        frame: Option<LocalFrame>,
+        operation: BooleanOp,
+        axis: RevolveAxis,
+        angle_deg: f64,
+    ) -> Result<(), String> {
+        if let Some(frame) = &frame {
+            frame.validated()?;
+        }
+        let profile = resolve_sketch_profile(&profile, &constraints, &entities)?;
+        let holes = resolve_sketch_holes(&profile, &holes, &hole_entities)?;
         validate_revolve(plane, &profile, axis, angle_deg)?;
         for (index, hole) in holes.iter().enumerate() {
             validate_revolve(plane, hole, axis, angle_deg)
@@ -205,6 +272,9 @@ impl CadDocument {
             profile,
             holes,
             constraints,
+            entities,
+            hole_entities,
+            frame,
             operation,
             axis,
             angle_deg,
@@ -230,11 +300,28 @@ impl CadDocument {
         operation: BooleanOp,
         ruled: bool,
     ) -> Result<(), String> {
+        self.apply_loft_framed(plane, sections, None, operation, ruled)
+    }
+
+    /// Append a lofted sketch with an optional local frame applied to all
+    /// section offsets and profiles.
+    pub fn apply_loft_framed(
+        &mut self,
+        plane: Plane,
+        sections: Vec<LoftSection>,
+        frame: Option<LocalFrame>,
+        operation: BooleanOp,
+        ruled: bool,
+    ) -> Result<(), String> {
+        if let Some(frame) = &frame {
+            frame.validated()?;
+        }
         let sections = normalize_loft_sections(&sections)?;
         let mut features = self.features.clone();
         features.push(Feature::Loft {
             plane,
             sections,
+            frame,
             operation,
             ruled,
         });
@@ -252,15 +339,54 @@ impl CadDocument {
         operation: BooleanOp,
         ruled: bool,
     ) -> Result<(), String> {
-        let profile = normalize_constrained_profile(&profile, &constraints)?;
-        let holes = normalize_sketch_holes(&profile, &holes)?;
-        let path = normalize_sketch_path(&path)?;
+        self.apply_path_sweep_sketch(
+            plane,
+            profile,
+            holes,
+            constraints,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            path,
+            operation,
+            ruled,
+        )
+    }
+
+    /// Append a path sweep supporting entity-defined profiles, holes, paths,
+    /// and a local sketch coordinate system.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_path_sweep_sketch(
+        &mut self,
+        plane: Plane,
+        profile: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        constraints: Vec<SketchConstraint>,
+        entities: Vec<SketchEntity>,
+        hole_entities: Vec<Vec<SketchEntity>>,
+        path_entities: Vec<SketchEntity>,
+        frame: Option<LocalFrame>,
+        path: Vec<[f64; 2]>,
+        operation: BooleanOp,
+        ruled: bool,
+    ) -> Result<(), String> {
+        if let Some(frame) = &frame {
+            frame.validated()?;
+        }
+        let profile = resolve_sketch_profile(&profile, &constraints, &entities)?;
+        let holes = resolve_sketch_holes(&profile, &holes, &hole_entities)?;
+        let path = resolve_sketch_path(&path, &path_entities)?;
         let mut features = self.features.clone();
         features.push(Feature::PathSweep {
             plane,
             profile,
             holes,
             constraints,
+            entities,
+            hole_entities,
+            path_entities,
+            frame,
             path,
             operation,
             ruled,
@@ -443,7 +569,14 @@ impl CadDocument {
     }
 
     pub fn to_build(&self) -> Result<crate::model::CadBuild, String> {
-        build_from_shape(&self.shape, &self.spec, self.meta.clone())
+        if let Some(build) = &self.cached_build {
+            return Ok(build.clone());
+        }
+        let mut build = build_from_shape(&self.shape, &self.spec, self.meta.clone())?;
+        build.document_id = self.document_id.clone();
+        build.revision_id = self.revision_id;
+        build.unit = self.unit;
+        Ok(build)
     }
 
     pub fn export(
@@ -452,6 +585,13 @@ impl CadDocument {
         path: &std::path::Path,
         deflection: f64,
     ) -> Result<ExportInfo, String> {
-        crate::io::export_shape(&self.shape, format, path, deflection, &self.meta.label)
+        crate::io::export_shape_in_unit(
+            &self.shape,
+            format,
+            path,
+            deflection,
+            &self.meta.label,
+            self.unit,
+        )
     }
 }

@@ -10,8 +10,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::session::{HarnessSnapshot, TimelineEntry};
 
 mod backup;
+mod evidence;
 mod index;
 mod migrate;
+
+pub use evidence::{
+    active_session_id, delete_evidence_bundle, find_evidence_for_revision,
+    list_evidence_for_revision, save_evidence_bundle, save_evidence_with_conn,
+};
 
 pub use backup::{
     backup_database, delete_backup, list_backups, preview_backup_active_workspace, restore_backup,
@@ -20,11 +26,69 @@ pub use backup::{
 pub use index::{list_session_checkpoints, search_sessions, CheckpointRecord, SessionSearchHit};
 
 pub const DB_FILE_NAME: &str = "sessions.db";
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 5;
 pub const ACTIVE_SCOPE: &str = "active";
 pub const ACTIVE_WORKSPACE_SLOT: &str = "active";
 pub const META_ACTIVE_SESSION: &str = "active_session_id";
 pub const META_SCHEMA_VERSION: &str = "schema_version";
+pub const CHECKPOINT_STATUS_SAVED: &str = "saved";
+pub const CHECKPOINT_STATUS_RESTORING: &str = "restoring";
+pub const CHECKPOINT_STATUS_FAILED: &str = "failed";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckpointMeta {
+    pub tab_id: String,
+    pub document_id: String,
+    pub revision_id: u64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct StoredCheckpoint {
+    pub id: String,
+    pub tab_id: String,
+    pub document_id: String,
+    pub revision_id: u64,
+    pub status: String,
+    pub payload: String,
+    pub updated_at: u64,
+}
+
+pub fn checkpoint_meta_from_payload(payload: &str) -> CheckpointMeta {
+    let value: serde_json::Value = serde_json::from_str(payload).unwrap_or(serde_json::Value::Null);
+    let status = value
+        .get("status")
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .unwrap_or(CHECKPOINT_STATUS_SAVED)
+        .to_string();
+    CheckpointMeta {
+        tab_id: value
+            .get("tab_id")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
+        document_id: value
+            .get("document_id")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string(),
+        revision_id: value
+            .get("revision_id")
+            .and_then(|item| item.as_u64())
+            .unwrap_or(0),
+        status,
+    }
+}
+
+pub fn normalize_checkpoint_status(status: &str) -> String {
+    match status.trim().to_ascii_lowercase().as_str() {
+        CHECKPOINT_STATUS_RESTORING => CHECKPOINT_STATUS_RESTORING.to_string(),
+        CHECKPOINT_STATUS_FAILED => CHECKPOINT_STATUS_FAILED.to_string(),
+        _ => CHECKPOINT_STATUS_SAVED.to_string(),
+    }
+}
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -68,6 +132,10 @@ CREATE TABLE IF NOT EXISTS workspaces (
 CREATE TABLE IF NOT EXISTS checkpoints (
     scope TEXT NOT NULL,
     checkpoint_id TEXT NOT NULL,
+    tab_id TEXT NOT NULL DEFAULT '',
+    document_id TEXT NOT NULL DEFAULT '',
+    revision_id INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'saved',
     payload_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (scope, checkpoint_id)
@@ -79,17 +147,67 @@ CREATE TABLE IF NOT EXISTS checkpoint_index (
     label TEXT NOT NULL,
     timeline_len INTEGER NOT NULL,
     history_len INTEGER NOT NULL,
+    tab_id TEXT NOT NULL DEFAULT '',
+    document_id TEXT NOT NULL DEFAULT '',
+    revision_id INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'saved',
     PRIMARY KEY (session_id, checkpoint_id),
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_checkpoint_index_session
     ON checkpoint_index(session_id, turn);
+CREATE TABLE IF NOT EXISTS evidence_bundles (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    tab_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    revision_id INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    source TEXT NOT NULL,
+    geometry_json TEXT NOT NULL,
+    intent_json TEXT,
+    measurements_json TEXT NOT NULL,
+    target_json TEXT,
+    model_version TEXT NOT NULL,
+    tool_versions_json TEXT NOT NULL,
+    kernel_version TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_scope
+    ON evidence_bundles(document_id, revision_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_evidence_session_scope
+    ON evidence_bundles(session_id, tab_id, document_id, revision_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
     session_id UNINDEXED,
     title,
     content,
     tokenize = 'trigram'
 );
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp_ms INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    mutation_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    revision_id INTEGER NOT NULL,
+    checkpoint_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    model TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    kernel_version TEXT NOT NULL,
+    parameters TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence_id TEXT,
+    event_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_events_time
+    ON audit_events(timestamp_ms, id);
+CREATE INDEX IF NOT EXISTS idx_audit_events_session
+    ON audit_events(session_id, id);
 "#;
 
 pub fn db_path(sessions_dir: &Path) -> PathBuf {
@@ -337,16 +455,73 @@ pub(crate) fn upsert_checkpoint_row(
     payload: &str,
     updated_at: u64,
 ) -> Result<(), String> {
+    let meta = checkpoint_meta_from_payload(payload);
+    upsert_checkpoint_row_scoped(conn, scope, checkpoint_id, &meta, payload, updated_at)
+}
+
+pub(crate) fn upsert_checkpoint_row_scoped(
+    conn: &Connection,
+    scope: &str,
+    checkpoint_id: &str,
+    meta: &CheckpointMeta,
+    payload: &str,
+    updated_at: u64,
+) -> Result<(), String> {
+    let status = normalize_checkpoint_status(&meta.status);
     conn.execute(
-        "INSERT INTO checkpoints (scope, checkpoint_id, payload_json, updated_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO checkpoints (
+            scope, checkpoint_id, tab_id, document_id, revision_id, status, payload_json, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(scope, checkpoint_id) DO UPDATE SET
+            tab_id = excluded.tab_id,
+            document_id = excluded.document_id,
+            revision_id = excluded.revision_id,
+            status = excluded.status,
             payload_json = excluded.payload_json,
             updated_at = excluded.updated_at",
-        params![scope, checkpoint_id, payload, updated_at as i64],
+        params![
+            scope,
+            checkpoint_id,
+            meta.tab_id,
+            meta.document_id,
+            meta.revision_id as i64,
+            status,
+            payload,
+            updated_at as i64,
+        ],
     )
     .map_err(|err| format!("failed to store checkpoint '{checkpoint_id}': {err}"))?;
     Ok(())
+}
+
+pub(crate) fn list_stored_checkpoints_conn(
+    conn: &Connection,
+    scope: &str,
+) -> Result<Vec<StoredCheckpoint>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT checkpoint_id, tab_id, document_id, revision_id, status, payload_json, updated_at
+             FROM checkpoints WHERE scope = ?1 ORDER BY checkpoint_id",
+        )
+        .map_err(|err| format!("failed to prepare checkpoint query: {err}"))?;
+    let rows = stmt
+        .query_map(params![scope], |row| {
+            Ok(StoredCheckpoint {
+                id: row.get(0)?,
+                tab_id: row.get(1)?,
+                document_id: row.get(2)?,
+                revision_id: row.get::<_, i64>(3)? as u64,
+                status: row.get(4)?,
+                payload: row.get(5)?,
+                updated_at: row.get::<_, i64>(6)? as u64,
+            })
+        })
+        .map_err(|err| format!("failed to read checkpoints: {err}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| format!("failed to read checkpoint row: {err}"))?);
+    }
+    Ok(out)
 }
 
 pub(crate) fn list_checkpoints_conn(
@@ -514,6 +689,81 @@ pub fn save_checkpoint(
 ) -> Result<(), String> {
     let conn = open(sessions_dir)?;
     upsert_checkpoint_row(&conn, scope, checkpoint_id, payload, now_ms())
+}
+
+pub fn save_checkpoint_scoped(
+    sessions_dir: &Path,
+    scope: &str,
+    checkpoint_id: &str,
+    meta: &CheckpointMeta,
+    payload: &str,
+) -> Result<(), String> {
+    let conn = open(sessions_dir)?;
+    upsert_checkpoint_row_scoped(&conn, scope, checkpoint_id, meta, payload, now_ms())
+}
+
+pub fn load_checkpoint_meta(
+    sessions_dir: &Path,
+    scope: &str,
+    checkpoint_id: &str,
+) -> Result<Option<CheckpointMeta>, String> {
+    let conn = open(sessions_dir)?;
+    conn.query_row(
+        "SELECT tab_id, document_id, revision_id, status FROM checkpoints
+         WHERE scope = ?1 AND checkpoint_id = ?2",
+        params![scope, checkpoint_id],
+        |row| {
+            Ok(CheckpointMeta {
+                tab_id: row.get(0)?,
+                document_id: row.get(1)?,
+                revision_id: row.get::<_, i64>(2)? as u64,
+                status: row.get(3)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|err| format!("failed to read checkpoint metadata '{checkpoint_id}': {err}"))
+}
+
+pub fn update_checkpoint_status(
+    sessions_dir: &Path,
+    scope: &str,
+    checkpoint_id: &str,
+    status: &str,
+) -> Result<(), String> {
+    let conn = open(sessions_dir)?;
+    let normalized = normalize_checkpoint_status(status);
+    let changed = conn
+        .execute(
+            "UPDATE checkpoints SET status = ?1, updated_at = ?2
+             WHERE scope = ?3 AND checkpoint_id = ?4",
+            params![normalized, now_ms() as i64, scope, checkpoint_id],
+        )
+        .map_err(|err| format!("failed to update checkpoint status '{checkpoint_id}': {err}"))?;
+    if changed == 0 {
+        return Err(format!("checkpoint '{checkpoint_id}' was not saved"));
+    }
+    Ok(())
+}
+
+/// Startup reconciliation: a checkpoint left in `restoring` by a crashed
+/// process can no longer complete and must be surfaced as `failed`.
+pub fn recover_interrupted_checkpoints(sessions_dir: &Path) -> Result<usize, String> {
+    let conn = open(sessions_dir)?;
+    conn.execute(
+        "UPDATE checkpoints SET status = ?1
+         WHERE status = ?2",
+        params![CHECKPOINT_STATUS_FAILED, CHECKPOINT_STATUS_RESTORING],
+    )
+    .map_err(|err| format!("failed to recover interrupted checkpoints: {err}"))
+}
+
+pub fn list_stored_checkpoints(
+    sessions_dir: &Path,
+    scope: &str,
+) -> Result<Vec<StoredCheckpoint>, String> {
+    let conn = open(sessions_dir)?;
+    list_stored_checkpoints_conn(&conn, scope)
 }
 
 pub fn load_checkpoint(

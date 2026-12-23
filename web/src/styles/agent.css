@@ -462,3 +462,200 @@ details.entry[open] > .row-summary .row-head::after {
   opacity: var(--control-disabled);
   cursor: default;
 }
+
+/* T3.3 plan parameter preview, recovery actions, and verification result seals. */
+.plan-step {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-0);
+}
+
+.plan-step-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-digest);
+  color: var(--text-soft);
+}
+
+.plan-step-tool {
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  color: var(--accent-ink);
+}
+
+.plan-step-detail {
+  margin: var(--space-1) 0 var(--space-2) calc(var(--mark-size) + var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border-left: var(--bar-width) solid var(--border-strong);
+  background: var(--panel-2);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+}
+
+.plan-step-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.plan-key {
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  letter-spacing: var(--tracking-meta);
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.plan-step-args {
+  margin: 0;
+  max-height: var(--code-max-height);
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  line-height: var(--leading-code);
+  color: var(--text-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.plan-step-meta {
+  margin-top: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+
+.plan-target {
+  margin: var(--space-1) 0 0;
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+
+.recovery-actions {
+  margin-top: var(--space-2);
+  padding-top: var(--space-1);
+  border-top: var(--rail-width) solid var(--row-line);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.recovery-label {
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  letter-spacing: var(--tracking-meta);
+  color: var(--muted);
+  margin-right: var(--space-0);
+}
+
+.recovery-button {
+  height: var(--chip-height-sm);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-xs);
+  border: var(--rail-width) solid var(--border-strong);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+
+.recovery-button:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.entry-result {
+  padding: var(--space-2) var(--space-3);
+  border: var(--rail-width) solid var(--row-line);
+  border-left: var(--bar-width) solid var(--border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--panel-2);
+}
+
+.entry-result.status-error,
+.entry-result.status-cancelled {
+  border-left-color: var(--red);
+}
+
+.entry-result.status-done {
+  border-left-color: var(--green);
+}
+
+.result-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.result-head .row-state {
+  margin-left: auto;
+}
+
+.result-body {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-digest);
+  line-height: var(--leading-prose);
+  color: var(--text-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.result-grid {
+  margin-top: var(--space-2);
+  padding-top: var(--space-1);
+  border-top: var(--rail-width) solid var(--row-line);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-3);
+}
+
+.result-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  min-width: 0;
+}
+
+.result-label {
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  letter-spacing: var(--tracking-meta);
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.result-value {
+  font-size: var(--text-digest);
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.result-value.is-pass {
+  color: var(--green);
+}
+
+.result-value.is-fail {
+  color: var(--red);
+}
+
+.result-value.is-none {
+  color: var(--muted);
+}
+
+.evidence-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  color: var(--muted);
+}

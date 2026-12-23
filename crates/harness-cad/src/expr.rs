@@ -418,6 +418,55 @@ pub fn identifiers(expression: &str) -> Result<BTreeSet<String>, String> {
     Ok(out)
 }
 
+fn format_scaled_number(value: f64) -> String {
+    if !value.is_finite() {
+        return "0".to_string();
+    }
+    if value != 0.0 && value.abs() < 1.0e-9 {
+        return format!("{value:e}");
+    }
+    let mut text = format!("{value:.12}");
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    if text == "-0" || text.is_empty() {
+        "0".to_string()
+    } else {
+        text
+    }
+}
+
+/// Rescale every numeric literal in an expression by `factor`, preserving
+/// operators, identifiers, and function calls.
+pub fn scale_number_literals(expression: &str, factor: f64) -> Result<String, String> {
+    if !(factor.is_finite() && factor > 0.0) {
+        return Err(format!("unit scale factor must be positive and finite, got {factor}"));
+    }
+    let tokens = tokenize(expression)?;
+    let mut out = String::new();
+    for token in tokens {
+        match token {
+            Token::End => break,
+            Token::Number(value) => out.push_str(&format_scaled_number(value * factor)),
+            Token::Ident(name) => out.push_str(&name),
+            Token::Plus => out.push('+'),
+            Token::Minus => out.push('-'),
+            Token::Star => out.push('*'),
+            Token::Slash => out.push('/'),
+            Token::Caret => out.push('^'),
+            Token::LParen => out.push('('),
+            Token::RParen => out.push(')'),
+            Token::Comma => out.push(','),
+        }
+    }
+    Ok(out)
+}
+
 /// Evaluate an expression against named parameter values.
 pub fn evaluate(expression: &str, variables: &BTreeMap<String, f64>) -> Result<f64, String> {
     let trimmed = checked_expression(expression)?;

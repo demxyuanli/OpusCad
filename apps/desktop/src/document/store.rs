@@ -20,6 +20,12 @@ pub(super) struct SavedTab {
     id: u64,
     title: String,
     document: Option<ProjectFile>,
+    #[serde(default)]
+    document_id: Option<String>,
+    #[serde(default)]
+    revision_id: u64,
+    #[serde(default)]
+    dirty: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,14 +42,17 @@ pub(super) struct WorkspaceStorage {
     pub(super) import_root: PathBuf,
 }
 
+#[derive(Clone)]
 pub(super) struct TabSlot {
     pub(super) id: u64,
     pub(super) title: String,
     pub(super) current: Option<CadDocument>,
     pub(super) undo: Vec<CadDocument>,
     pub(super) redo: Vec<CadDocument>,
+    pub(super) dirty: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Workspace {
     pub(super) tabs: Vec<TabSlot>,
     pub(super) active: usize,
@@ -64,6 +73,7 @@ impl Workspace {
             current: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            dirty: false,
         });
         workspace
     }
@@ -116,6 +126,17 @@ impl Workspace {
                     .unwrap_or(0),
                 can_undo: !tab.undo.is_empty(),
                 can_redo: !tab.redo.is_empty(),
+                document_id: tab
+                    .current
+                    .as_ref()
+                    .map(|document| document.document_id().to_string())
+                    .unwrap_or_default(),
+                revision_id: tab
+                    .current
+                    .as_ref()
+                    .map(|document| document.revision_id())
+                    .unwrap_or(0),
+                dirty: tab.dirty,
             })
             .collect();
         DocumentWorkspace { active_id, tabs }
@@ -131,17 +152,20 @@ pub(super) fn restore_latest_checkpoint(
     sessions_dir: &Path,
     import_root: &Path,
 ) -> Option<Workspace> {
-    let rows = session_db::list_checkpoints(sessions_dir, ACTIVE_SCOPE).ok()?;
-    let mut candidates: Vec<(u32, String)> = Vec::new();
-    for (id, payload) in rows {
-        let Some(number) = checkpoint_number(&id) else {
+    let rows = session_db::list_stored_checkpoints(sessions_dir, ACTIVE_SCOPE).ok()?;
+    let mut candidates: Vec<(u32, String, String)> = Vec::new();
+    for record in rows {
+        if record.status != session_db::CHECKPOINT_STATUS_SAVED {
+            continue;
+        }
+        let Some(number) = checkpoint_number(&record.id) else {
             continue;
         };
-        candidates.push((number, payload));
+        candidates.push((number, record.tab_id, record.payload));
     }
     candidates.sort_by(|left, right| right.0.cmp(&left.0));
-    for (number, payload) in candidates {
-        if let Some(workspace) = restore_checkpoint_payload(number, &payload, import_root) {
+    for (number, tab_id, payload) in candidates {
+        if let Some(workspace) = restore_checkpoint_payload(number, &tab_id, &payload, import_root) {
             return Some(workspace);
         }
     }
@@ -150,11 +174,13 @@ pub(super) fn restore_latest_checkpoint(
 
 pub(super) fn restore_checkpoint_payload(
     number: u32,
+    tab_id: &str,
     text: &str,
     import_root: &Path,
 ) -> Option<Workspace> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    if value.get("format").and_then(|item| item.as_str()) != Some(CHECKPOINT_FORMAT) {
+    let format = value.get("format").and_then(|item| item.as_str());
+    if format != Some(CHECKPOINT_FORMAT) && format != Some(LEGACY_CHECKPOINT_FORMAT) {
         return None;
     }
     let version = value
@@ -169,21 +195,32 @@ pub(super) fn restore_checkpoint_payload(
         return None;
     }
     let project: ProjectFile = serde_json::from_value(document_value).ok()?;
-    let document = CadDocument::from_project(project, Some(import_root)).ok()?;
+    let mut document = CadDocument::from_project(project, Some(import_root)).ok()?;
+    let document_id = value
+        .get("document_id")
+        .and_then(|item| item.as_str())
+        .map(|item| item.to_string());
+    let revision_id = value
+        .get("revision_id")
+        .and_then(|item| item.as_u64())
+        .unwrap_or(0);
+    document.set_identity(document_id, revision_id);
     let build = document.to_build().ok()?;
     if !build.verification.passed {
         return None;
     }
+    let restored_tab_id = tab_id.trim().parse::<u64>().unwrap_or(1).max(1);
     Some(Workspace {
         tabs: vec![TabSlot {
-            id: 1,
+            id: restored_tab_id,
             title: format!("Restored CP-{number:02}"),
             current: Some(document),
             undo: Vec::new(),
             redo: Vec::new(),
+            dirty: true,
         }],
         active: 0,
-        next_id: 2,
+        next_id: restored_tab_id + 1,
     })
 }
 
@@ -197,7 +234,7 @@ pub(super) fn restore_workspace(storage: &WorkspaceStorage) -> Result<Option<Wor
 pub(super) fn parse_workspace(text: &str, import_root: &Path) -> Result<Option<Workspace>, String> {
     let saved: SavedWorkspace = serde_json::from_str(text)
         .map_err(|err| format!("invalid workspace file: {err}"))?;
-    if saved.format != WORKSPACE_FORMAT {
+    if saved.format != WORKSPACE_FORMAT && saved.format != LEGACY_WORKSPACE_FORMAT {
         return Err(format!("unsupported workspace format: {}", saved.format));
     }
     if saved.version > WORKSPACE_VERSION {
@@ -207,7 +244,9 @@ pub(super) fn parse_workspace(text: &str, import_root: &Path) -> Result<Option<W
     for tab in saved.tabs {
         let current = match tab.document {
             Some(project) => match CadDocument::from_project(project, Some(import_root)) {
-                Ok(document) => match document.to_build() {
+                Ok(mut document) => {
+                    document.set_identity(tab.document_id, tab.revision_id);
+                    match document.to_build() {
                     Ok(build) if build.verification.passed => Some(document),
                     Ok(build) => {
                         eprintln!(
@@ -221,7 +260,8 @@ pub(super) fn parse_workspace(text: &str, import_root: &Path) -> Result<Option<W
                         eprintln!("failed to build restored tab {}: {err}", tab.title);
                         None
                     }
-                },
+                    }
+                }
                 Err(err) => {
                     eprintln!("failed to replay restored tab {}: {err}", tab.title);
                     None
@@ -235,6 +275,7 @@ pub(super) fn parse_workspace(text: &str, import_root: &Path) -> Result<Option<W
             current,
             undo: Vec::new(),
             redo: Vec::new(),
+            dirty: tab.dirty,
         });
     }
     if tabs.is_empty() {
@@ -271,6 +312,16 @@ pub(super) fn saved_from(workspace: &Workspace) -> SavedWorkspace {
                 id: tab.id,
                 title: tab.title.clone(),
                 document: tab.current.as_ref().map(|document| document.to_project()),
+                document_id: tab
+                    .current
+                    .as_ref()
+                    .map(|document| document.document_id().to_string()),
+                revision_id: tab
+                    .current
+                    .as_ref()
+                    .map(|document| document.revision_id())
+                    .unwrap_or(0),
+                dirty: tab.dirty,
             })
             .collect(),
     }

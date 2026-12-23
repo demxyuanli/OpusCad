@@ -6,11 +6,15 @@ import type {
   ConversationExport,
   DocumentHistory,
   DocumentWorkspace,
+  ExportFileResult,
   FeatureEditInput,
   FeatureEditResponse,
   HarnessSnapshot,
+  ImportModelResponse,
+  IntentReport,
   ParameterUpdateResponse,
   ProviderConfigInput,
+  EgressManifest,
   ProviderProbe,
   PublicProviderConfig,
   RectInput,
@@ -45,6 +49,10 @@ export function setDisplayMode(mode: string): Promise<void> {
 
 export function resetCamera(): Promise<void> {
   return invoke<void>("reset_camera");
+}
+
+export function clearViewportSelection(): Promise<void> {
+  return invoke<void>("clear_viewport_selection");
 }
 
 export function getDocumentWorkspace(): Promise<DocumentWorkspace> {
@@ -82,6 +90,21 @@ export function editDocumentFeature(
   return invoke<FeatureEditResponse>("edit_document_feature", { index, edit });
 }
 
+export function previewDocumentFeature(
+  index: number,
+  edit: FeatureEditInput,
+): Promise<FeatureEditResponse> {
+  return invoke<FeatureEditResponse>("preview_document_feature", { index, edit });
+}
+
+export function getDocumentSection(axis: string, position: number): Promise<string> {
+  return invoke<string>("get_document_section", { axis, position });
+}
+
+export function setStandardView(view: string): Promise<void> {
+  return invoke<void>("set_standard_view", { view });
+}
+
 export function setDocumentParameter(
   name: string,
   expression: string,
@@ -115,12 +138,67 @@ export function unbindDocumentFeatureParameter(
   });
 }
 
-export function saveProjectFile(name: string): Promise<SandboxListing> {
-  return invoke<SandboxListing>("save_project_file", { name });
+export function convertDocumentUnit(unit: string): Promise<ParameterUpdateResponse> {
+  return invoke<ParameterUpdateResponse>("convert_document_unit", { unit });
+}
+
+export function configureDocumentIntent(task: string | null): Promise<string | null> {
+  return invoke<string | null>("configure_document_intent", { task });
+}
+
+export function evaluateDocumentIntent(): Promise<IntentReport | null> {
+  return invoke<IntentReport | null>("evaluate_document_intent");
+}
+
+export function exportEvidenceReport(): Promise<string> {
+  return invoke<string>("export_evidence_report");
+}
+
+export function saveProjectFile(
+  name: string,
+  overwrite = false,
+): Promise<SandboxListing> {
+  return invoke<SandboxListing>("save_project_file", { name, overwrite });
 }
 
 export function loadProjectFile(name: string): Promise<DocumentHistory> {
   return invoke<DocumentHistory>("load_project_file", { name });
+}
+
+export function newDocument(): Promise<DocumentWorkspace> {
+  return invoke<DocumentWorkspace>("new_document");
+}
+
+export function importModelFile(input: {
+  name: string;
+  target: "current" | "new_tab";
+  unit?: string;
+  overwrite?: boolean;
+  deflection?: number;
+}): Promise<ImportModelResponse> {
+  return invoke<ImportModelResponse>("import_model_file", {
+    name: input.name,
+    target: input.target,
+    unit: input.unit,
+    overwrite: Boolean(input.overwrite),
+    deflection: input.deflection,
+  });
+}
+
+export function exportModelFile(input: {
+  format: string;
+  name: string;
+  overwrite?: boolean;
+}): Promise<ExportFileResult> {
+  return invoke<ExportFileResult>("export_model_file", {
+    format: input.format,
+    name: input.name,
+    overwrite: Boolean(input.overwrite),
+  });
+}
+
+export function getEgressManifest(prompt: string): Promise<EgressManifest> {
+  return invoke<EgressManifest>("get_egress_manifest", { prompt });
 }
 
 export function getHarnessState(): Promise<HarnessSnapshot> {
@@ -129,6 +207,14 @@ export function getHarnessState(): Promise<HarnessSnapshot> {
 
 export function submitPrompt(prompt: string): Promise<HarnessSnapshot> {
   return invoke<HarnessSnapshot>("submit_prompt", { prompt });
+}
+
+export function retryLastTurn(): Promise<HarnessSnapshot> {
+  return invoke<HarnessSnapshot>("retry_last_turn");
+}
+
+export function cancelAgentTurn(): Promise<HarnessSnapshot> {
+  return invoke<HarnessSnapshot>("cancel_agent_turn");
 }
 
 export function newSession(): Promise<HarnessSnapshot> {
@@ -235,6 +321,10 @@ export function pickImportFile(): Promise<SandboxListing | null> {
 
 export function openSandboxFolder(dir: string): Promise<void> {
   return invoke<void>("open_sandbox_folder", { dir });
+}
+
+export function cancelImport(): Promise<import("./types").ImportTaskState> {
+  return invoke<import("./types").ImportTaskState>("cancel_import");
 }
 
 export function runEvaluation(): Promise<BenchmarkReport> {

@@ -14,6 +14,9 @@ type ChatTimelineProps = {
   onPlanConfirm: () => void;
   onPlanReject: () => void;
   onRewindCheckpoint: (checkpointId: string) => void;
+  onRetryTurn?: () => void;
+  onEditRequest?: () => void;
+  editAvailable?: boolean;
 };
 
 type Turn = {
@@ -49,6 +52,9 @@ export default function ChatTimeline({
   onPlanConfirm,
   onPlanReject,
   onRewindCheckpoint,
+  onRetryTurn,
+  onEditRequest,
+  editAvailable,
 }: ChatTimelineProps) {
   const { t } = useI18n();
   const turns = useMemo(() => groupTurns(timeline), [timeline]);
@@ -65,6 +71,9 @@ export default function ChatTimeline({
               onPlanConfirm={onPlanConfirm}
               onPlanReject={onPlanReject}
               onRewindCheckpoint={onRewindCheckpoint}
+              onRetryTurn={onRetryTurn}
+              onEditRequest={onEditRequest}
+              editAvailable={editAvailable}
               planBusy={planBusy}
             />
           ))}
@@ -79,6 +88,9 @@ export default function ChatTimeline({
                   onPlanConfirm={onPlanConfirm}
                   onPlanReject={onPlanReject}
                   onRewindCheckpoint={onRewindCheckpoint}
+                  onRetryTurn={onRetryTurn}
+                  onEditRequest={onEditRequest}
+                  editAvailable={editAvailable}
                   planBusy={planBusy}
                 />
               ))}

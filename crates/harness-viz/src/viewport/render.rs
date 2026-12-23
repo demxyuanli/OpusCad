@@ -3,14 +3,16 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use harness_cad::CadBuild;
+use harness_cad::{CadBuild, SelectionTarget};
 use rc3d_core::geometry_spec::GeometrySpecResponseDocument;
-use rc3d_core::DisplayMode;
+use rc3d_core::{DisplayMode, NodeId};
 use rc3d_engine_api::{Engine, EventRouteOpts};
+use rc3d_scene::node_data::NodeData;
+use rc3d_scene::SceneGraph;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -23,13 +25,17 @@ use crate::display::display_mode_name;
 use crate::platform;
 use crate::scenes::{self, SceneId};
 
-use super::{set_error, set_string, CaptureFrame, PendingRect, SharedStatus};
+use super::{set_error, set_string, CaptureFrame, PendingRect, PublishedRevision, SharedStatus};
 
 pub(super) enum UserEvent {
     SetRect(PendingRect),
     SetScene(SceneId),
-    SetCadBuild(Arc<CadBuild>),
+    SetCadBuild {
+        build: Arc<CadBuild>,
+        reply: Sender<Result<PublishedRevision, String>>,
+    },
     ClearCad,
+    ClearSelection,
     SetDisplayMode(DisplayMode),
     ResetCamera,
     StandardView(String),
@@ -107,6 +113,43 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     "unknown panic".to_string()
 }
 
+fn clear_selection_shared(shared: &SharedStatus) {
+    set_string(&shared.selection, "");
+    if let Ok(mut slot) = shared.selection_target.lock() {
+        *slot = None;
+    }
+}
+
+fn face_id_for_triangle(graph: &SceneGraph, node: NodeId, tri_idx: u32) -> Option<u32> {
+    let entry = graph.get(node)?;
+    let NodeData::IndexedFaceSet(ifs) = &entry.data else {
+        return None;
+    };
+    let spec = ifs.geometry_spec.as_ref()?;
+    let offset = tri_idx.checked_mul(3)?;
+    spec.parts
+        .iter()
+        .find(|part| {
+            part.index_start <= offset
+                && offset < part.index_start.saturating_add(part.index_count)
+        })
+        .map(|part| part.face_id)
+}
+
+fn camera_motion_active(engine: &Engine) -> bool {
+    if engine.controller.walk_mode
+        || engine.controller.is_flying()
+        || engine.controller.is_smoothing()
+    {
+        return true;
+    }
+    engine.viewport_cameras.cameras.iter().any(|camera| {
+        camera.controller.walk_mode
+            || camera.controller.is_flying()
+            || camera.controller.is_smoothing()
+    })
+}
+
 fn run_render_loop(
     parent_hwnd: isize,
     proxy_tx: Sender<EventLoopProxy<UserEvent>>,
@@ -148,6 +191,7 @@ struct ViewportApp {
     engine: Option<Engine>,
     scene: SceneId,
     cad_build: Option<Arc<CadBuild>>,
+    build_slot: Arc<Mutex<Option<Arc<CadBuild>>>>,
     cad_refiner: Option<CadRefinementWorker>,
     refine_redraws: u32,
     refine_settle_frames: u32,
@@ -172,6 +216,7 @@ impl ViewportApp {
             engine: None,
             scene: SceneId::PbrShowcase,
             cad_build: None,
+            build_slot: Arc::new(Mutex::new(None)),
             cad_refiner: None,
             refine_redraws: 0,
             refine_settle_frames: 2,
@@ -198,7 +243,8 @@ impl ViewportApp {
     fn start_cad_refinement(&mut self, target: CadSceneTarget) {
         self.cad_refiner = None;
         let proxy = Arc::clone(&self.proxy);
-        let worker = match CadRefinementWorker::spawn(target.base.clone(), move |response| {
+        let metrics = Arc::clone(&self.shared.refinement);
+        let worker = match CadRefinementWorker::spawn(target.base.clone(), metrics, move |response| {
             let _ = proxy.send_event(UserEvent::RefinementResponse(response));
         }) {
             Ok(worker) => worker,
@@ -325,6 +371,10 @@ impl ViewportApp {
     fn reset_scene_fallback(&mut self) {
         self.scene = SceneId::PbrShowcase;
         self.cad_build = None;
+        if let Ok(mut slot) = self.build_slot.lock() {
+            *slot = None;
+        }
+        clear_selection_shared(&self.shared);
         self.stop_cad_refinement();
         self.pending_view = None;
         if let Ok(mut slot) = self.shared.cad.lock() {
@@ -344,14 +394,41 @@ impl ViewportApp {
         set_string(&self.shared.adapter, &adapter);
 
         let pick_shared = Arc::clone(&self.shared);
-        engine.on_pick = Some(Box::new(move |graph, node, point| {
+        let build_slot = Arc::clone(&self.build_slot);
+        engine.pick_mode = rc3d_actions::PickMode::Face;
+        engine.on_pick_hit = Some(Box::new(move |graph, hit| {
             graph.clear_selection();
-            graph.select(node);
-            let text = format!(
-                "node {node:?} @ {:.2}, {:.2}, {:.2}",
-                point.x, point.y, point.z
-            );
-            set_string(&pick_shared.selection, &text);
+            graph.select(hit.node);
+            let target = hit.face_index.and_then(|tri_idx| {
+                let face_id = face_id_for_triangle(graph, hit.node, tri_idx)?;
+                let build = build_slot.lock().ok().and_then(|slot| slot.clone())?;
+                Some(SelectionTarget::face(
+                    &build.document_id,
+                    build.revision_id,
+                    &format!("node:{:?}", hit.node),
+                    face_id,
+                    [
+                        hit.point.x as f64,
+                        hit.point.y as f64,
+                        hit.point.z as f64,
+                    ],
+                    [
+                        hit.normal.x as f64,
+                        hit.normal.y as f64,
+                        hit.normal.z as f64,
+                    ],
+                    None,
+                ))
+            });
+            match target {
+                Some(selection) => {
+                    set_string(&pick_shared.selection, &selection.describe());
+                    if let Ok(mut slot) = pick_shared.selection_target.lock() {
+                        *slot = Some(selection);
+                    }
+                }
+                None => clear_selection_shared(&pick_shared),
+            }
         }));
 
         let cad_target = if let Some(build) = self.cad_build.as_ref() {
@@ -453,7 +530,7 @@ impl ViewportApp {
                         ..
                     }
                 ) {
-                    set_string(&self.shared.selection, "");
+                    clear_selection_shared(&self.shared);
                 }
                 let mut needs_redraw = false;
                 let mut camera_changed = false;
@@ -488,9 +565,12 @@ impl ViewportApp {
             UserEvent::SetScene(scene) => {
                 self.scene = scene;
                 self.cad_build = None;
+                if let Ok(mut slot) = self.build_slot.lock() {
+                    *slot = None;
+                }
                 self.stop_cad_refinement();
                 self.pending_view = None;
-                set_string(&self.shared.selection, "");
+                clear_selection_shared(&self.shared);
                 if let Ok(mut slot) = self.shared.cad.lock() {
                     *slot = CadStatus::default();
                 }
@@ -508,44 +588,95 @@ impl ViewportApp {
                     }
                 }
             }
-            UserEvent::SetCadBuild(build) => {
-                self.cad_build = Some(Arc::clone(&build));
-                self.stop_cad_refinement();
-                self.pending_view = None;
-                set_string(&self.shared.selection, "");
-                let mut target = None;
-                let mut redraw = false;
-                if let Some(engine) = self.engine.as_mut() {
-                    target = Some(cad::apply_cad_scene(engine, &build));
-                    sync_cad_status(&self.shared, &build);
-                    redraw = true;
-                } else if let Ok(mut slot) = self.shared.cad.lock() {
-                    *slot = cad::error_status(
-                        &build.spec,
-                        "viewport engine is not ready".to_string(),
-                    );
-                }
-                if let Some(target) = target {
-                    self.start_cad_refinement(target);
-                }
-                if redraw {
-                    self.dirty = true;
-                    if let Some(window) = self.window.as_ref() {
-                        window.request_redraw();
+            UserEvent::SetCadBuild { build, reply } => {
+                let applied_doc = self
+                    .shared
+                    .applied_document_id
+                    .lock()
+                    .map(|value| value.clone())
+                    .unwrap_or_default();
+                let applied_rev = self.shared.applied_revision.load(Ordering::Relaxed);
+                let stale = !build.document_id.is_empty()
+                    && applied_doc == build.document_id
+                    && build.revision_id < applied_rev;
+                if stale {
+                    let _ = reply.send(Err(format!(
+                        "stale viewport publish: revision {} is older than applied revision {applied_rev}",
+                        build.revision_id
+                    )));
+                } else {
+                    self.cad_build = Some(Arc::clone(&build));
+                    if let Ok(mut slot) = self.build_slot.lock() {
+                        *slot = Some(Arc::clone(&build));
                     }
+                    self.stop_cad_refinement();
+                    self.pending_view = None;
+                    clear_selection_shared(&self.shared);
+                    let mut target = None;
+                    let mut redraw = false;
+                    let mut result = Ok(PublishedRevision {
+                        document_id: build.document_id.clone(),
+                        revision_id: build.revision_id,
+                    });
+                    if let Some(engine) = self.engine.as_mut() {
+                        target = Some(cad::apply_cad_scene(engine, &build));
+                        sync_cad_status(&self.shared, &build);
+                        redraw = true;
+                    } else {
+                        if let Ok(mut slot) = self.shared.cad.lock() {
+                            *slot = cad::error_status(
+                                &build.spec,
+                                "viewport engine is not ready".to_string(),
+                            );
+                        }
+                        result = Err("viewport engine is not ready".to_string());
+                    }
+                    if result.is_ok() {
+                        if !build.document_id.is_empty() {
+                            set_string(&self.shared.applied_document_id, &build.document_id);
+                            self.shared
+                                .applied_revision
+                                .store(build.revision_id, Ordering::Relaxed);
+                        }
+                    }
+                    if let Some(target) = target {
+                        self.start_cad_refinement(target);
+                    }
+                    if redraw {
+                        self.dirty = true;
+                        if let Some(window) = self.window.as_ref() {
+                            window.request_redraw();
+                        }
+                    }
+                    let _ = reply.send(result);
                 }
             }
             UserEvent::ClearCad => {
                 self.cad_build = None;
+                if let Ok(mut slot) = self.build_slot.lock() {
+                    *slot = None;
+                }
                 self.stop_cad_refinement();
                 self.pending_view = None;
-                set_string(&self.shared.selection, "");
+                clear_selection_shared(&self.shared);
+                set_string(&self.shared.applied_document_id, "");
+                self.shared.applied_revision.store(0, Ordering::Relaxed);
                 if let Ok(mut slot) = self.shared.cad.lock() {
                     *slot = CadStatus::default();
                 }
                 if let Some(engine) = self.engine.as_mut() {
                     scenes::apply_scene(engine, self.scene);
                     sync_scene_status(&self.shared, self.scene, engine);
+                    self.dirty = true;
+                    if let Some(window) = self.window.as_ref() {
+                        window.request_redraw();
+                    }
+                }
+            }
+            UserEvent::ClearSelection => {
+                clear_selection_shared(&self.shared);
+                if let Some(engine) = self.engine.as_mut() {
+                    engine.world_mut().graph.clear_selection();
                     self.dirty = true;
                     if let Some(window) = self.window.as_ref() {
                         window.request_redraw();
@@ -666,15 +797,20 @@ impl ApplicationHandler<UserEvent> for ViewportApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.engine.is_none() {
             return;
         }
         let continuous = self
             .engine
             .as_ref()
-            .map(|engine| engine.continuous_redraw)
+            .map(|engine| engine.continuous_redraw || camera_motion_active(engine))
             .unwrap_or(false);
+        if continuous {
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+        } else {
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
+        }
         if continuous || self.dirty {
             self.dirty = false;
             if let Some(window) = self.window.as_ref() {

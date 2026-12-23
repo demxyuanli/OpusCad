@@ -54,6 +54,9 @@ type NavRailProps = {
   cadMode: boolean;
   collapsed: boolean;
   onNewSession: () => void;
+  onNewDocument: () => void;
+  onActivateTab: (id: number) => void;
+  onRewindCheckpoint: (id: string) => void;
   onSendPrompt: (prompt: string) => void;
   onOpenProvider: () => void;
   onOpenAppearance: () => void;
@@ -71,6 +74,9 @@ function NavRail({
   cadMode,
   collapsed,
   onNewSession,
+  onNewDocument,
+  onActivateTab,
+  onRewindCheckpoint,
   onSendPrompt,
   onOpenProvider,
   onOpenAppearance,
@@ -184,6 +190,84 @@ function NavRail({
         >
           <PanelLeftIcon size={14} />
         </button>
+      </div>
+
+      <div className="rail-section">
+        <div className="rail-title-row">
+          <span className="rail-title">{t("rail.documents")}</span>
+          <button
+            type="button"
+            className="rail-mini-button"
+            onClick={onNewDocument}
+            title={t("file.newDocumentTitle")}
+          >
+            {t("rail.newDocument")}
+          </button>
+        </div>
+        <div className="rail-doc-list">
+          {status.workspace.tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={`rail-doc-row ${tab.active ? "active" : ""}`}
+              onClick={() => onActivateTab(tab.id)}
+              title={t("tabs.tooltip", {
+                title: tab.title,
+                features: t("tabs.featureCount", { count: tab.feature_count }),
+              })}
+            >
+              <span className={`document-tab-dot ${tab.has_document ? "filled" : ""}`} />
+              <span className="rail-doc-title">{tab.title}</span>
+              {tab.dirty ? (
+                <span className="rail-doc-dirty" title={t("tabs.unsaved")}>
+                  *
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="rail-section">
+        <div className="rail-title">{t("rail.features")}</div>
+        <div className="rail-tree">
+          {status.history.features.length > 0 ? (
+            status.history.features.map((feature) => (
+              <div className="rail-feature-row" key={feature.index}>
+                <span className="rail-feature-index">{feature.index}</span>
+                <span className="rail-feature-label">{feature.label}</span>
+                <span className="rail-feature-kind">{feature.kind}</span>
+              </div>
+            ))
+          ) : (
+            <div className="rail-empty">{t("rail.noFeatures")}</div>
+          )}
+        </div>
+      </div>
+
+      <div className="rail-section">
+        <div className="rail-title">{t("rail.checkpoints")}</div>
+        <div className="rail-checkpoint-list">
+          {harness?.checkpoints && harness.checkpoints.length > 0 ? (
+            harness.checkpoints.map((checkpoint) => (
+              <button
+                key={checkpoint.id}
+                type="button"
+                className="rail-checkpoint-row"
+                onClick={() => onRewindCheckpoint(checkpoint.id)}
+                disabled={sending}
+                title={`${checkpoint.label} (${checkpoint.id})`}
+              >
+                <span className="rail-checkpoint-label">{checkpoint.label}</span>
+                <span className="rail-checkpoint-meta">
+                  {t("rail.checkpointMeta", { turn: checkpoint.turn })}
+                </span>
+              </button>
+            ))
+          ) : (
+            <div className="rail-empty">{t("rail.noCheckpoints")}</div>
+          )}
+        </div>
       </div>
 
       <div className="rail-section">

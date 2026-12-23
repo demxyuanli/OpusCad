@@ -1,7 +1,7 @@
 //! Extended benchmark scenarios covering parametric features, queries, viewport, and plugins.
 
 mod features;
-mod plans;
+pub(crate) mod plans;
 mod tools;
 
 use crate::scenarios::Scenario;

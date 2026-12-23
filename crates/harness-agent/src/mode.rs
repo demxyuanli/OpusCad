@@ -58,6 +58,7 @@ pub fn is_read_only_tool(canonical: &str) -> bool {
             | "query_measure"
             | "query_topology"
             | "query_section"
+            | "geometry_face_measure"
             | "viewport_capture"
             | "viewport_set_display_mode"
             | "viewport_reset_camera"
@@ -86,6 +87,7 @@ pub fn is_ask_tool(canonical: &str) -> bool {
             | "query_measure"
             | "query_topology"
             | "query_section"
+            | "geometry_face_measure"
             | "viewport_capture"
     )
 }
@@ -110,7 +112,7 @@ pub fn mode_denial_hint(mode: AgentMode, tool_display: &str) -> String {
             "Tool {tool_display} is not permitted in Ask mode (read-only). Provide an explanation only, or switch to Build or Plan mode to make changes."
         ),
         AgentMode::Inspect => format!(
-            "Tool {tool_display} is not permitted in Inspect mode (read-only). Use query_measure, query_topology, query_section, or viewport tools instead."
+            "Tool {tool_display} is not permitted in Inspect mode (read-only). Use query_measure, query_topology, query_section, or viewport tools instead, or switch to Build or Plan mode to make changes."
         ),
         AgentMode::Plan => format!(
             "Tool {tool_display} requires plan confirmation in Plan mode."
@@ -119,10 +121,11 @@ pub fn mode_denial_hint(mode: AgentMode, tool_display: &str) -> String {
     }
 }
 
-/// Whether the user prompt explicitly asks to create or modify the model.
-/// Used to escalate stale read-only modes (Ask/Inspect) to Build so a modeling
-/// request is not blocked by a leftover mode selection.
-pub fn prompt_requests_write(prompt: &str) -> bool {
+/// Heuristic: does the prompt look like a create/modify request?
+///
+/// Only used to render an explicit mode-switch hint. It never grants tool
+/// access and never changes the mode; TC-01 is enforced by `mode_denies_tool`.
+fn prompt_requests_write(prompt: &str) -> bool {
     let lower = prompt.to_lowercase();
     if lower.contains("how to") || prompt.contains("\u{5982}\u{4f55}") || prompt.contains("\u{600e}\u{4e48}") {
         return false;
@@ -180,24 +183,16 @@ pub fn prompt_requests_write(prompt: &str) -> bool {
     prompt.contains("\u{521b}\u{4e00}") || prompt.contains("\u{521b}\u{4e2a}")
 }
 
-/// Escalate a read-only mode to Build when the prompt explicitly edits the model.
-pub fn auto_escalate_read_only_mode(snapshot: &mut crate::session::HarnessSnapshot, prompt: &str) {
-    if !matches!(snapshot.mode, AgentMode::Ask | AgentMode::Inspect)
-        || !prompt_requests_write(prompt)
-    {
-        return;
+/// Hint shown when a write-looking prompt arrives in a hard read-only mode.
+///
+/// The mode is deliberately left unchanged: switching requires an explicit
+/// user action (`set_agent_mode`), never heuristics on the prompt text.
+pub fn read_only_mode_switch_hint(mode: AgentMode, prompt: &str) -> Option<String> {
+    if !matches!(mode, AgentMode::Ask | AgentMode::Inspect) || !prompt_requests_write(prompt) {
+        return None;
     }
-    let previous = snapshot.mode;
-    snapshot.mode = AgentMode::Build;
-    snapshot.push_entry(crate::session::TimelineEntry {
-        kind: "assistant".to_string(),
-        title: "Work mode".to_string(),
-        body: format!(
-            "Switched work mode from {} to build because this request edits the model.",
-            previous.as_str()
-        ),
-        status: "info".to_string(),
-        meta: "mode switched".to_string(),
-        ..Default::default()
-    });
+    Some(format!(
+        "This request changes the model. {} mode stays read-only; switch to Build or Plan mode explicitly to allow write tools.",
+        mode.as_str()
+    ))
 }

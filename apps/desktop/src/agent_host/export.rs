@@ -22,6 +22,7 @@ pub(super) fn write_export(
     messages: &[ChatMessage],
 ) -> Result<ConversationExport, String> {
     let markdown = harness_agent::transcript::render_markdown(&snapshot, &messages);
+    let markdown = harness_ai::EgressPolicy::default().redact(&markdown);
     let root = crate::sandbox::ensure_dirs(&sandbox_root(&app))?;
     let exports = root.join("exports");
     let file_name = format!(

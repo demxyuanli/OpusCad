@@ -1,8 +1,8 @@
 //! Editable feature parameter patches applied without replaying history.
 
 use super::{
-    build_transform, is_identity_transform, normalize_constrained_profile, normalize_loft_sections,
-    normalize_sketch_holes, normalize_sketch_path, validate_chamfer, validate_extrude,
+    build_transform, is_identity_transform, normalize_loft_sections, resolve_sketch_holes,
+    resolve_sketch_path, resolve_sketch_profile, validate_chamfer, validate_extrude,
     validate_fillet, validate_multi_transform, validate_revolve, validate_shell, validate_wedge,
     Feature, FeatureEdit,
 };
@@ -261,15 +261,21 @@ impl Feature {
                 profile,
                 holes,
                 constraints,
+                entities,
+                hole_entities,
+                frame,
                 operation,
                 height,
             } => {
-                const ALLOWED: [&str; 7] = [
+                const ALLOWED: [&str; 10] = [
                     "name",
                     "plane",
                     "profile",
                     "holes",
                     "constraints",
+                    "entities",
+                    "hole_entities",
+                    "frame",
                     "height",
                     "operation",
                 ];
@@ -281,14 +287,29 @@ impl Feature {
                 }
                 if let Some(next) = &edit.profile {
                     *profile = next.clone();
+                    entities.clear();
                     provided = true;
                 }
                 if let Some(next) = &edit.holes {
                     *holes = next.clone();
+                    hole_entities.clear();
                     provided = true;
                 }
                 if let Some(next) = &edit.constraints {
                     *constraints = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.entities {
+                    *entities = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.hole_entities {
+                    *hole_entities = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.frame {
+                    next.validated()?;
+                    *frame = Some(next.clone());
                     provided = true;
                 }
                 if let Some(next) = edit.height {
@@ -303,24 +324,30 @@ impl Feature {
                     return Err("no editable parameters were provided".to_string());
                 }
                 validate_extrude(*height)?;
-                *profile = normalize_constrained_profile(profile, constraints)?;
-                *holes = normalize_sketch_holes(profile, holes)?;
+                *profile = resolve_sketch_profile(profile, constraints, entities)?;
+                *holes = resolve_sketch_holes(profile, holes, hole_entities)?;
             }
             Self::Revolve {
                 plane,
                 profile,
                 holes,
                 constraints,
+                entities,
+                hole_entities,
+                frame,
                 operation,
                 axis,
                 angle_deg,
             } => {
-                const ALLOWED: [&str; 8] = [
+                const ALLOWED: [&str; 11] = [
                     "name",
                     "plane",
                     "profile",
                     "holes",
                     "constraints",
+                    "entities",
+                    "hole_entities",
+                    "frame",
                     "operation",
                     "axis",
                     "angle_deg",
@@ -333,14 +360,29 @@ impl Feature {
                 }
                 if let Some(next) = &edit.profile {
                     *profile = next.clone();
+                    entities.clear();
                     provided = true;
                 }
                 if let Some(next) = &edit.holes {
                     *holes = next.clone();
+                    hole_entities.clear();
                     provided = true;
                 }
                 if let Some(next) = &edit.constraints {
                     *constraints = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.entities {
+                    *entities = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.hole_entities {
+                    *hole_entities = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.frame {
+                    next.validated()?;
+                    *frame = Some(next.clone());
                     provided = true;
                 }
                 if let Some(next) = edit.operation {
@@ -358,8 +400,8 @@ impl Feature {
                 if !provided {
                     return Err("no editable parameters were provided".to_string());
                 }
-                let normalized = normalize_constrained_profile(profile, constraints)?;
-                let normalized_holes = normalize_sketch_holes(&normalized, holes)?;
+                let normalized = resolve_sketch_profile(profile, constraints, entities)?;
+                let normalized_holes = resolve_sketch_holes(&normalized, holes, hole_entities)?;
                 validate_revolve(*plane, &normalized, *axis, *angle_deg)?;
                 for (index, hole) in normalized_holes.iter().enumerate() {
                     validate_revolve(*plane, hole, *axis, *angle_deg)
@@ -371,11 +413,12 @@ impl Feature {
             Self::Loft {
                 plane,
                 sections,
+                frame,
                 operation,
                 ruled,
             } => {
-                const ALLOWED: [&str; 5] =
-                    ["name", "plane", "sections", "operation", "ruled"];
+                const ALLOWED: [&str; 6] =
+                    ["name", "plane", "sections", "frame", "operation", "ruled"];
                 reject_disallowed(edit, "loft", &ALLOWED)?;
                 let mut provided = false;
                 if let Some(next) = edit.plane {
@@ -384,6 +427,11 @@ impl Feature {
                 }
                 if let Some(next) = &edit.sections {
                     *sections = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.frame {
+                    next.validated()?;
+                    *frame = Some(next.clone());
                     provided = true;
                 }
                 if let Some(next) = edit.operation {
@@ -404,16 +452,24 @@ impl Feature {
                 profile,
                 holes,
                 constraints,
+                entities,
+                hole_entities,
+                path_entities,
+                frame,
                 path,
                 operation,
                 ruled,
             } => {
-                const ALLOWED: [&str; 8] = [
+                const ALLOWED: [&str; 12] = [
                     "name",
                     "plane",
                     "profile",
                     "holes",
                     "constraints",
+                    "entities",
+                    "hole_entities",
+                    "path_entities",
+                    "frame",
                     "path",
                     "operation",
                     "ruled",
@@ -426,18 +482,38 @@ impl Feature {
                 }
                 if let Some(next) = &edit.profile {
                     *profile = next.clone();
+                    entities.clear();
                     provided = true;
                 }
                 if let Some(next) = &edit.holes {
                     *holes = next.clone();
+                    hole_entities.clear();
                     provided = true;
                 }
                 if let Some(next) = &edit.constraints {
                     *constraints = next.clone();
                     provided = true;
                 }
+                if let Some(next) = &edit.entities {
+                    *entities = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.hole_entities {
+                    *hole_entities = next.clone();
+                    provided = true;
+                }
+                if let Some(next) = &edit.path_entities {
+                    *path_entities = next.clone();
+                    provided = true;
+                }
                 if let Some(next) = &edit.path {
                     *path = next.clone();
+                    path_entities.clear();
+                    provided = true;
+                }
+                if let Some(next) = &edit.frame {
+                    next.validated()?;
+                    *frame = Some(next.clone());
                     provided = true;
                 }
                 if let Some(next) = edit.operation {
@@ -451,9 +527,9 @@ impl Feature {
                 if !provided {
                     return Err("no editable parameters were provided".to_string());
                 }
-                *profile = normalize_constrained_profile(profile, constraints)?;
-                *holes = normalize_sketch_holes(profile, holes)?;
-                *path = normalize_sketch_path(path)?;
+                *profile = resolve_sketch_profile(profile, constraints, entities)?;
+                *holes = resolve_sketch_holes(profile, holes, hole_entities)?;
+                *path = resolve_sketch_path(path, path_entities)?;
             }
             Self::Import { .. } => {
                 return Err("import features cannot be edited".to_string());

@@ -23,6 +23,8 @@ pub struct ApprovalRequest {
     pub arguments: String,
     pub reason: String,
     pub timeout_secs: u64,
+    pub high_risk: bool,
+    pub secondary: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +68,15 @@ pub fn tool_risk_with_plugins(canonical: &str, plugins: &harness_plugin::PluginR
         return ToolRisk::Auto;
     }
     tool_risk(canonical)
+}
+
+/// High-risk tools always require a two-step confirmation that cannot be
+/// disabled by model text or settings.
+pub fn tool_requires_high_risk_confirmation(
+    canonical: &str,
+    plugins: &harness_plugin::PluginRegistry,
+) -> bool {
+    tool_risk_with_plugins(canonical, plugins) == ToolRisk::Confirm
 }
 
 pub fn tool_risk_reason_with_plugins(

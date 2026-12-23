@@ -143,6 +143,17 @@
   border-color: rgba(var(--red-rgb), 0.3);
 }
 
+.eval-chip.is-visual-real {
+  color: var(--green);
+  border-color: rgba(var(--green-rgb), 0.25);
+}
+
+.eval-chip.is-visual-simulated {
+  color: var(--amber, var(--muted));
+  border-color: rgba(var(--tint-rgb), 0.22);
+  border-style: dashed;
+}
+
 .eval-row-shape {
   margin-top: 4px;
   font-family: var(--mono);

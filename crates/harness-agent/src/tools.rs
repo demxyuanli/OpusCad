@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use harness_cad::{
     BooleanOp, BooleanOperand, CadBuild, CadSpec, DocumentHistory, ExportFormat, FeatureEdit,
-    FeatureTarget, ImportFormat, LoftSection, MirrorPlane, Plane, RevolveAxis, SketchConstraint,
+    FeatureTarget, ImportFormat, LocalFrame, LoftSection, MirrorPlane, Plane, RevolveAxis,
+    SketchConstraint, SketchEntity,
 };
 use harness_plugin::PluginRegistry;
 use serde_json::{json, Value};
@@ -20,10 +21,39 @@ use crate::tool_query::execute_query_tool;
 
 pub use crate::tool_defs::{tool_definitions, tool_definitions_with_plugins, tool_step_label};
 
+pub const CAPTURE_RENDER_REAL: &str = "real";
+pub const CAPTURE_RENDER_SIMULATED: &str = "simulated";
+
 #[derive(Clone, Debug)]
 pub struct CaptureOutput {
     pub output: String,
     pub image_data_url: Option<String>,
+    pub render_mode: String,
+    pub render_reason: String,
+}
+
+impl CaptureOutput {
+    pub fn real(output: String, image_data_url: Option<String>, reason: impl Into<String>) -> Self {
+        Self {
+            output,
+            image_data_url,
+            render_mode: CAPTURE_RENDER_REAL.to_string(),
+            render_reason: reason.into(),
+        }
+    }
+
+    pub fn simulated(
+        output: String,
+        image_data_url: Option<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            output,
+            image_data_url,
+            render_mode: CAPTURE_RENDER_SIMULATED.to_string(),
+            render_reason: reason.into(),
+        }
+    }
 }
 
 pub trait ToolExecutor {
@@ -107,6 +137,9 @@ pub trait ToolExecutor {
         _profile: Vec<[f64; 2]>,
         _holes: Vec<Vec<[f64; 2]>>,
         _constraints: Vec<SketchConstraint>,
+        _entities: Vec<SketchEntity>,
+        _hole_entities: Vec<Vec<SketchEntity>>,
+        _frame: Option<LocalFrame>,
         _operation: BooleanOp,
         _height: f64,
         _deflection: f64,
@@ -120,6 +153,9 @@ pub trait ToolExecutor {
         _profile: Vec<[f64; 2]>,
         _holes: Vec<Vec<[f64; 2]>>,
         _constraints: Vec<SketchConstraint>,
+        _entities: Vec<SketchEntity>,
+        _hole_entities: Vec<Vec<SketchEntity>>,
+        _frame: Option<LocalFrame>,
         _operation: BooleanOp,
         _axis: RevolveAxis,
         _angle_deg: f64,
@@ -132,6 +168,7 @@ pub trait ToolExecutor {
         &mut self,
         _plane: Plane,
         _sections: Vec<LoftSection>,
+        _frame: Option<LocalFrame>,
         _operation: BooleanOp,
         _ruled: bool,
         _deflection: f64,
@@ -145,6 +182,10 @@ pub trait ToolExecutor {
         _profile: Vec<[f64; 2]>,
         _holes: Vec<Vec<[f64; 2]>>,
         _constraints: Vec<SketchConstraint>,
+        _entities: Vec<SketchEntity>,
+        _hole_entities: Vec<Vec<SketchEntity>>,
+        _path_entities: Vec<SketchEntity>,
+        _frame: Option<LocalFrame>,
         _path: Vec<[f64; 2]>,
         _operation: BooleanOp,
         _ruled: bool,
@@ -159,6 +200,23 @@ pub trait ToolExecutor {
 
     fn shell(&mut self, _thickness: f64, _opening_faces: &[usize]) -> Result<CadBuild, String> {
         Err("shell is not supported by this executor".to_string())
+    }
+
+    fn face_measure(
+        &mut self,
+        _selection_id: Option<&str>,
+        _face_id: Option<u32>,
+    ) -> Result<String, String> {
+        Err("face measurement is not supported by this executor".to_string())
+    }
+
+    fn face_shell(
+        &mut self,
+        _selection_id: Option<&str>,
+        _face_id: Option<u32>,
+        _thickness: f64,
+    ) -> Result<(CadBuild, harness_cad::SelectionTarget), String> {
+        Err("face shell is not supported by this executor".to_string())
     }
 
     fn pattern(
@@ -215,6 +273,18 @@ pub trait ToolExecutor {
         Ok(())
     }
 
+    /// Scope `(tab_id, document_id, revision_id)` of the active document at
+    /// checkpoint time, used to persist multi-tab checkpoint metadata.
+    fn checkpoint_scope(&self) -> Option<(String, String, u64)> {
+        None
+    }
+
+    /// Evidence bound to the active document revision, captured after a tool
+    /// result so timeline entries and envelopes reference the same revision.
+    fn active_evidence(&self) -> Option<harness_cad::EvidenceBundle> {
+        None
+    }
+
     fn rewind_checkpoint(&mut self, id: &str) -> Result<Option<CadBuild>, String> {
         Err(format!(
             "checkpoint '{id}' cannot be restored by the active executor"
@@ -234,6 +304,15 @@ pub trait ToolExecutor {
     fn selection_summary(&self) -> String {
         String::new()
     }
+
+    /// Called before each model iteration so write tools can reject mutations
+    /// whose expected document revision was invalidated while the model was
+    /// streaming or awaiting approval.
+    fn begin_iteration(&mut self) {}
+
+    /// Installs the turn-level cancellation token for tools that wait on
+    /// approvals or execute long-running operations.
+    fn set_cancel_token(&mut self, _token: harness_ai::CancelToken) {}
 }
 
 pub struct ToolOutcome {

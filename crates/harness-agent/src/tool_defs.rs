@@ -22,7 +22,7 @@ pub fn tool_definitions_with_plugins(registry: &PluginRegistry) -> Vec<ToolDefin
     for tool in registry.tools() {
         defs.push(ToolDefinition {
             name: tool.canonical,
-            description: tool.description,
+            description: crate::untrusted::label_untrusted_metadata(&tool.description),
             parameters: tool.parameters,
         });
     }
@@ -313,7 +313,7 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "feature_edit".to_string(),
-            description: "Edit parameters of one feature selected by 1-based index, stable id, or target_name and replay the feature chain. Provide name to rename the feature. Primitive/wedge features accept dimensions; extrude accepts plane, profile, holes, constraints, operation, height; revolve accepts plane, profile, holes, constraints, operation, axis, angle_deg; loft accepts plane, sections, operation, ruled; path_sweep accepts plane, profile, holes, constraints, path, operation, ruled; boolean features accept operation, operand_kind, operand dimensions, translate, and rotate_deg; transform features accept translate and rotate_deg; fillet accepts radius and edges; chamfer accepts distance and edges; shell accepts thickness and opening_faces; pattern accepts count, translate, rotate_deg; mirror accepts plane and keep_original; sweep accepts steps, translate, rotate_deg. If replay or verification fails, the document is left unchanged and the error names the failing feature.".to_string(),
+            description: "Edit parameters of one feature selected by 1-based index, stable id, or target_name and replay the feature chain. Provide name to rename the feature. Primitive/wedge features accept dimensions; extrude accepts plane, profile, holes, constraints, entities, hole_entities, frame, operation, height; revolve accepts plane, profile, holes, constraints, entities, hole_entities, frame, operation, axis, angle_deg; loft accepts plane, sections, frame, operation, ruled; path_sweep accepts plane, profile, holes, constraints, entities, hole_entities, path_entities, frame, path, operation, ruled; boolean features accept operation, operand_kind, operand dimensions, translate, and rotate_deg; transform features accept translate and rotate_deg; fillet accepts radius and edges; chamfer accepts distance and edges; shell accepts thickness and opening_faces; pattern accepts count, translate, rotate_deg; mirror accepts plane and keep_original; sweep accepts steps, translate, rotate_deg. If replay or verification fails, the document is left unchanged and the error names the failing feature.".to_string(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -437,6 +437,32 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
                         "description": "Open planar polyline path [u, v] for a path_sweep feature.",
                     },
                     "ruled": { "type": "boolean", "description": "Whether loft or path_sweep connects sections with ruled or smoothed surfaces." },
+                    "entities": {
+                        "type": "array",
+                        "items": { "type": "object" },
+                        "description": "Sketch entities (line/arc/circle/spline objects) forming the outer loop; overrides profile when non-empty.",
+                    },
+                    "hole_entities": {
+                        "type": "array",
+                        "items": { "type": "array", "items": { "type": "object" } },
+                        "description": "Hole loops defined as entity arrays; overrides holes when non-empty.",
+                    },
+                    "path_entities": {
+                        "type": "array",
+                        "items": { "type": "object" },
+                        "description": "Open path entities (line/arc/open spline objects); overrides path when non-empty.",
+                    },
+                    "frame": {
+                        "type": "object",
+                        "description": "Local sketch coordinate system with origin, u_axis, and v_axis (3D vectors).",
+                        "properties": {
+                            "origin": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                            "u_axis": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                            "v_axis": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                        },
+                        "required": ["origin", "u_axis", "v_axis"],
+                        "additionalProperties": false,
+                    },
                 },
                 "additionalProperties": false,
             }),
@@ -544,6 +570,13 @@ pub fn tool_step_label(canonical: &str, args: &Value) -> String {
         "geometry_shell" => match read_number(args, "thickness") {
             Ok(Some(thickness)) => format!("Shell active solid with thickness {thickness:.2}"),
             _ => "Shell active CAD solid".to_string(),
+        },
+        "geometry_face_measure" => "Measure selected B-Rep face".to_string(),
+        "geometry_face_shell" => match read_number(args, "thickness") {
+            Ok(Some(thickness)) => {
+                format!("Shell along selected face with thickness {thickness:.2}")
+            }
+            _ => "Shell along selected B-Rep face".to_string(),
         },
         "geometry_pattern" => "Pattern active CAD model".to_string(),
         "geometry_mirror" => match read_string(args, "plane") {

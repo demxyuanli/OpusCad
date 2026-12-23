@@ -10,7 +10,7 @@
   --text: #f9fafb;
   --text-soft: #cfd3d6;
   --muted: #adb2b8;
-  --faint: #81858c;
+  --faint: #969ba3;
   --accent: #5686fe;
   --accent-rgb: 86, 134, 254;
   --accent-2: #7aaaff;
@@ -91,7 +91,7 @@
   --text: #eef2ff;
   --text-soft: #c7d0ee;
   --muted: #9aa5c8;
-  --faint: #6f7aa0;
+  --faint: #8a94bc;
   --accent: #6d8bff;
   --accent-rgb: 109, 139, 255;
   --accent-2: #9ab0ff;
@@ -137,7 +137,7 @@
   --text: #0f1115;
   --text-soft: #353536;
   --muted: #61666b;
-  --faint: #81858c;
+  --faint: #5f646b;
   --accent: #4176e6;
   --accent-rgb: 65, 118, 230;
   --accent-2: #7aaaff;
@@ -240,6 +240,29 @@ textarea {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 ::-webkit-scrollbar {

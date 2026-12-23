@@ -20,7 +20,7 @@ pub(super) fn preload_box(executor: &mut HeadlessExecutor) -> Result<(), String>
     executor.build_cad(&spec).map(|_| ())
 }
 
-pub(super) fn preload_step_fixture(executor: &mut HeadlessExecutor) -> Result<(), String> {
+pub(crate) fn preload_step_fixture(executor: &mut HeadlessExecutor) -> Result<(), String> {
     let target = executor.sandbox_root().join("imports").join("fixture.step");
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/occ/ATU01038.step");

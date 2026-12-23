@@ -160,7 +160,7 @@ fn verify_project_parameter_roundtrip(run: &ScenarioRun<'_>) -> Result<(), Strin
     let text = std::fs::read_to_string(&project)
         .map_err(|err| format!("parameter project was not saved: {err}"))?;
     for needle in [
-        "\"version\": 5",
+        "\"version\": 6",
         "\"parameters\"",
         "\"bindings\"",
         "\"expression\": \"scale * 1.5\"",

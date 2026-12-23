@@ -1,0 +1,305 @@
+.document-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0 4px 6px;
+  margin-left: auto;
+}
+
+.document-file-action {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: calc(10.5px * var(--font-scale));
+  white-space: nowrap;
+}
+
+.document-file-action:hover {
+  border-color: var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.document-tab-dirty {
+  color: var(--accent);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sandbox-overwrite {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: calc(10px * var(--font-scale));
+  white-space: nowrap;
+}
+
+.file-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.file-dialog {
+  width: min(560px, 100%);
+  max-height: min(640px, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.file-dialog.unsaved-dialog {
+  width: min(420px, 100%);
+}
+
+.file-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.file-dialog-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.file-dialog-tab {
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+}
+
+.file-dialog-tab.active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.file-dialog-close {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+}
+
+.file-dialog-close:hover {
+  background: rgba(var(--tint-rgb), 0.08);
+  color: var(--text);
+}
+
+.file-dialog-body {
+  padding: 14px;
+  overflow: auto;
+}
+
+.file-dialog-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.file-dialog-hint {
+  color: var(--muted);
+  font-size: calc(11.5px * var(--font-scale));
+  line-height: 1.5;
+}
+
+.file-dialog-toolbar {
+  display: flex;
+  gap: 6px;
+}
+
+.file-dialog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg);
+}
+
+.file-dialog-empty {
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  color: var(--faint);
+  font-size: calc(11px * var(--font-scale));
+  text-align: center;
+}
+
+.file-dialog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+  font-size: calc(11.5px * var(--font-scale));
+}
+
+.file-dialog-row:hover {
+  background: rgba(var(--tint-rgb), 0.06);
+}
+
+.file-dialog-row.active {
+  border-color: var(--accent);
+  background: rgba(125, 211, 252, 0.12);
+  color: var(--text);
+}
+
+.file-dialog-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-dialog-row-meta {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: calc(10px * var(--font-scale));
+  flex: none;
+}
+
+.file-dialog-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(var(--tint-rgb), 0.04);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: calc(10.5px * var(--font-scale));
+}
+
+.file-dialog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.file-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: calc(10.5px * var(--font-scale));
+}
+
+.file-dialog-field input,
+.file-dialog-field select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--text-soft);
+  font-size: calc(11.5px * var(--font-scale));
+}
+
+.file-dialog-field input:focus,
+.file-dialog-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.file-dialog-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: calc(11px * var(--font-scale));
+}
+
+.file-dialog-verification {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(var(--tint-rgb), 0.04);
+  color: var(--text-soft);
+  font-size: calc(11px * var(--font-scale));
+}
+
+.file-dialog-progress {
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(125, 211, 252, 0.1);
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: calc(10.5px * var(--font-scale));
+}
+
+.file-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.file-dialog-button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: calc(11.5px * var(--font-scale));
+}
+
+.file-dialog-button:hover:not(:disabled) {
+  background: rgba(var(--tint-rgb), 0.06);
+  color: var(--text);
+}
+
+.file-dialog-button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #0b1220;
+  font-weight: 600;
+}
+
+.file-dialog-button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: #0b1220;
+  filter: brightness(1.08);
+}
+
+.file-dialog-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.unsaved-title {
+  margin-bottom: 16px;
+  color: var(--text);
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
+}

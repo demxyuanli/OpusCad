@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use harness_cad::{CadBuild, CadDocument, DocumentHistory};
+use harness_cad::{CadBuild, CadDocument, DocumentHistory, EvidenceBundle};
 use harness_viz::{parse_display_mode, SceneId, ViewportRect};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -86,9 +86,20 @@ pub struct ViewportStatusResponse {
     scene_source: String,
     display_mode: String,
     selection: String,
+    selection_target: Option<harness_cad::SelectionTarget>,
     cad: CadStatusResponse,
     history: DocumentHistory,
     workspace: DocumentWorkspace,
+    evidence: Option<EvidenceBundle>,
+    refinement_queue_len: u64,
+    refinement_accepted: u64,
+    refinement_merged: u64,
+    refinement_dropped_stale: u64,
+    refinement_dropped_full: u64,
+    refinement_completed: u64,
+    refinement_failed: u64,
+    refinement_cancelled: u64,
+    import: crate::document::import_state::ImportTaskState,
     error: Option<String>,
 }
 
@@ -107,9 +118,20 @@ impl ViewportStatusResponse {
             scene_source: String::new(),
             display_mode: String::new(),
             selection: String::new(),
+            selection_target: None,
             cad: CadStatusResponse::default(),
             history: DocumentHistory::default(),
             workspace: DocumentWorkspace::default(),
+            evidence: None,
+            refinement_queue_len: 0,
+            refinement_accepted: 0,
+            refinement_merged: 0,
+            refinement_dropped_stale: 0,
+            refinement_dropped_full: 0,
+            refinement_completed: 0,
+            refinement_failed: 0,
+            refinement_cancelled: 0,
+            import: Default::default(),
             error: None,
         }
     }
@@ -147,10 +169,14 @@ pub fn get_viewport_status(
 ) -> ViewportStatusResponse {
     let history = documents.history().unwrap_or_default();
     let workspace = documents.workspace().unwrap_or_default();
+    let evidence = documents.active_evidence().ok().flatten();
+    let import = documents.import_state();
     let Ok(guard) = state.host.lock() else {
         return ViewportStatusResponse {
             history,
             workspace,
+            evidence,
+            import,
             ..ViewportStatusResponse::empty()
         };
     };
@@ -158,6 +184,8 @@ pub fn get_viewport_status(
         return ViewportStatusResponse {
             history,
             workspace,
+            evidence,
+            import,
             ..ViewportStatusResponse::empty()
         };
     };
@@ -175,11 +203,41 @@ pub fn get_viewport_status(
         scene_source: status.scene_source,
         display_mode: status.display_mode,
         selection: status.selection,
+        selection_target: status.selection_target,
         cad: CadStatusResponse::from_status(status.cad),
         history,
         workspace,
+        evidence,
+        refinement_queue_len: status.refinement.queue_len,
+        refinement_accepted: status.refinement.accepted,
+        refinement_merged: status.refinement.merged,
+        refinement_dropped_stale: status.refinement.dropped_stale,
+        refinement_dropped_full: status.refinement.dropped_full,
+        refinement_completed: status.refinement.completed,
+        refinement_failed: status.refinement.failed,
+        refinement_cancelled: status.refinement.cancelled,
+        import,
         error: status.error,
     }
+}
+
+#[tauri::command]
+pub fn clear_viewport_selection(state: State<'_, ViewportState>) -> Result<(), String> {
+    let guard = state
+        .host
+        .lock()
+        .map_err(|_| "viewport state lock poisoned".to_string())?;
+    match guard.as_ref() {
+        Some(host) => host.clear_selection(),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub fn cancel_import(
+    documents: State<'_, SharedDocumentState>,
+) -> Result<crate::document::import_state::ImportTaskState, String> {
+    documents.cancel_import_task()
 }
 
 pub(crate) fn present_restored(state: &ViewportState, build: &CadBuild) -> Result<(), String> {
@@ -193,7 +251,7 @@ pub(crate) fn present_restored(state: &ViewportState, build: &CadBuild) -> Resul
     }
 }
 
-fn clear_viewport_cad(state: &ViewportState) -> Result<(), String> {
+pub(crate) fn clear_viewport_cad(state: &ViewportState) -> Result<(), String> {
     let guard = state
         .host
         .lock()
@@ -233,6 +291,7 @@ pub fn create_document_tab(
     state: State<'_, ViewportState>,
     documents: State<'_, SharedDocumentState>,
 ) -> Result<DocumentWorkspace, String> {
+    let _op = documents.begin_operation()?;
     let workspace = documents.create_tab()?;
     clear_viewport_cad(&state)?;
     Ok(workspace)
@@ -244,6 +303,7 @@ pub fn activate_document_tab(
     documents: State<'_, SharedDocumentState>,
     id: u64,
 ) -> Result<DocumentWorkspace, String> {
+    let _op = documents.begin_operation()?;
     let document = documents.activate_tab(id)?;
     present_active_tab(&state, document)?;
     documents.workspace()
@@ -255,6 +315,7 @@ pub fn close_document_tab(
     documents: State<'_, SharedDocumentState>,
     id: u64,
 ) -> Result<DocumentWorkspace, String> {
+    let _op = documents.begin_operation()?;
     let closing_active = documents.workspace()?.active_id == id;
     let document = documents.close_tab(id)?;
     if closing_active {
@@ -284,6 +345,7 @@ pub fn undo_document(
     state: State<'_, ViewportState>,
     documents: State<'_, SharedDocumentState>,
 ) -> Result<DocumentHistory, String> {
+    let _op = documents.begin_operation()?;
     step_document_history(&state, documents.as_ref(), HistoryDirection::Undo)
 }
 
@@ -292,6 +354,7 @@ pub fn redo_document(
     state: State<'_, ViewportState>,
     documents: State<'_, SharedDocumentState>,
 ) -> Result<DocumentHistory, String> {
+    let _op = documents.begin_operation()?;
     step_document_history(&state, documents.as_ref(), HistoryDirection::Redo)
 }
 
@@ -331,6 +394,18 @@ pub fn reset_camera(state: State<'_, ViewportState>) -> Result<(), String> {
         .map_err(|_| "viewport state lock poisoned".to_string())?;
     if let Some(host) = guard.as_ref() {
         host.reset_camera()?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_standard_view(state: State<'_, ViewportState>, view: String) -> Result<(), String> {
+    let guard = state
+        .host
+        .lock()
+        .map_err(|_| "viewport state lock poisoned".to_string())?;
+    if let Some(host) = guard.as_ref() {
+        host.set_standard_view(&view)?;
     }
     Ok(())
 }

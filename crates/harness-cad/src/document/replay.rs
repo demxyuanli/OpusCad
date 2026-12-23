@@ -16,7 +16,7 @@ use crate::feature::{
     build_mirror_transform, build_transform, is_identity_transform, validate_chamfer,
     validate_fillet, validate_multi_transform, validate_shell, validate_wedge, BooleanOp, Feature,
 };
-use crate::io::{import_shape, ImportFormat};
+use crate::io::ImportFormat;
 use crate::model::{shape_from_spec, BuildMeta};
 use crate::spec::{CadKind, CadSpec};
 
@@ -75,6 +75,7 @@ impl CadDocument {
         deflection: f64,
         import_root: Option<&Path>,
         cached_import_shape: Option<&TopoShape>,
+        unit: crate::unit::Unit,
     ) -> Result<Replayed, String> {
         if !(deflection.is_finite() && deflection > 0.0 && deflection <= 1.0) {
             return Err(format!(
@@ -129,12 +130,16 @@ impl CadDocument {
                 profile,
                 holes,
                 constraints,
+                entities,
+                hole_entities,
+                frame,
                 operation,
                 height,
             } => {
                 require_first_sketch_operation(1, first, *operation, "extrude")?;
                 let shape = build_extrude_shape(
-                    1, first, *plane, profile, holes, constraints, *height,
+                    1, first, *plane, profile, holes, constraints, entities, hole_entities,
+                    frame.as_ref(), *height,
                 )?;
                 let mut spec = CadSpec::for_kind(CadKind::Box);
                 spec.deflection = deflection;
@@ -151,13 +156,17 @@ impl CadDocument {
                 profile,
                 holes,
                 constraints,
+                entities,
+                hole_entities,
+                frame,
                 operation,
                 axis,
                 angle_deg,
             } => {
                 require_first_sketch_operation(1, first, *operation, "revolve")?;
                 let shape = build_revolve_shape(
-                    1, first, *plane, profile, holes, constraints, *axis, *angle_deg,
+                    1, first, *plane, profile, holes, constraints, entities, hole_entities,
+                    frame.as_ref(), *axis, *angle_deg,
                 )?;
                 let mut spec = CadSpec::for_kind(CadKind::Box);
                 spec.deflection = deflection;
@@ -172,11 +181,12 @@ impl CadDocument {
             Feature::Loft {
                 plane,
                 sections,
+                frame,
                 operation,
                 ruled,
             } => {
                 require_first_sketch_operation(1, first, *operation, "loft")?;
-                let shape = build_loft_shape(1, first, *plane, sections, *ruled)?;
+                let shape = build_loft_shape(1, first, *plane, sections, frame.as_ref(), *ruled)?;
                 let mut spec = CadSpec::for_kind(CadKind::Box);
                 spec.deflection = deflection;
                 let meta = BuildMeta {
@@ -192,13 +202,18 @@ impl CadDocument {
                 profile,
                 holes,
                 constraints,
+                entities,
+                hole_entities,
+                path_entities,
+                frame,
                 path,
                 operation,
                 ruled,
             } => {
                 require_first_sketch_operation(1, first, *operation, "path_sweep")?;
                 let shape = build_path_sweep_shape(
-                    1, first, *plane, profile, holes, constraints, path, *ruled,
+                    1, first, *plane, profile, holes, constraints, entities, hole_entities,
+                    path_entities, frame.as_ref(), path, *ruled,
                 )?;
                 let mut spec = CadSpec::for_kind(CadKind::Box);
                 spec.deflection = deflection;
@@ -241,7 +256,7 @@ impl CadDocument {
                         })?),
                         None => None,
                     };
-                    let imported = import_shape(&resolved, parsed_format)
+                    let imported = crate::io::import_shape_in_unit(&resolved, parsed_format, unit)
                         .map_err(|err| feature_error(1, first, &err))?;
                     imported.shape
                 };
@@ -612,11 +627,15 @@ impl CadDocument {
                     profile,
                     holes,
                     constraints,
+                    entities,
+                    hole_entities,
+                    frame,
                     operation,
                     height,
                 } => {
                     let solid = build_extrude_shape(
-                        position, feature, *plane, profile, holes, constraints, *height,
+                        position, feature, *plane, profile, holes, constraints, entities,
+                        hole_entities, frame.as_ref(), *height,
                     )?;
                     shape = apply_sketch_operation(
                         position,
@@ -647,6 +666,9 @@ impl CadDocument {
                     profile,
                     holes,
                     constraints,
+                    entities,
+                    hole_entities,
+                    frame,
                     operation,
                     axis,
                     angle_deg,
@@ -658,6 +680,9 @@ impl CadDocument {
                         profile,
                         holes,
                         constraints,
+                        entities,
+                        hole_entities,
+                        frame.as_ref(),
                         *axis,
                         *angle_deg,
                     )?;
@@ -688,10 +713,13 @@ impl CadDocument {
                 Feature::Loft {
                     plane,
                     sections,
+                    frame,
                     operation,
                     ruled,
                 } => {
-                    let solid = build_loft_shape(position, feature, *plane, sections, *ruled)?;
+                    let solid = build_loft_shape(
+                        position, feature, *plane, sections, frame.as_ref(), *ruled,
+                    )?;
                     shape = apply_sketch_operation(
                         position,
                         feature,
@@ -721,6 +749,10 @@ impl CadDocument {
                     profile,
                     holes,
                     constraints,
+                    entities,
+                    hole_entities,
+                    path_entities,
+                    frame,
                     path,
                     operation,
                     ruled,
@@ -732,6 +764,10 @@ impl CadDocument {
                         profile,
                         holes,
                         constraints,
+                        entities,
+                        hole_entities,
+                        path_entities,
+                        frame.as_ref(),
                         path,
                         *ruled,
                     )?;

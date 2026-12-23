@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::executor::{ApprovalPolicy, FaultSpec, FaultTarget, HeadlessExecutor};
 use crate::provider::{RecoveryPlan, RecoveryStep, ScenarioProvider};
-use crate::report::{round3, BenchmarkReport, ScenarioResult};
+use crate::report::{round3, BenchmarkReport, ScenarioResult, VisualTag};
 use crate::advanced_sketch_scenarios::advanced_sketch_scenarios;
 use crate::mcp_scenarios::mcp_scenarios;
 use crate::parameter_scenarios::parameter_scenarios;
@@ -73,16 +73,20 @@ pub fn run_scenario(scenario: &Scenario) -> ScenarioResult {
             final_shape: String::new(),
             final_volume: 0.0,
             error: Some(err),
+            visual: None,
         },
     }
 }
 
 fn benchmark_config() -> ProviderConfig {
-    ProviderConfig {
+    let mut config = ProviderConfig {
         max_iterations: BENCHMARK_MAX_ITERATIONS,
         confirm_risky_tools: true,
         ..ProviderConfig::default()
-    }
+    };
+    // Benchmark capture scenarios verify the image-injection path explicitly.
+    config.egress.include_screenshots = true;
+    config
 }
 
 fn execute_scenario(scenario: &Scenario) -> Result<ScenarioResult, String> {
@@ -145,6 +149,12 @@ fn execute_scenario(scenario: &Scenario) -> Result<ScenarioResult, String> {
         Ok(()) => (true, None),
         Err(err) => (false, Some(err)),
     };
+    let visual = executor.capture_records().last().map(|record| VisualTag {
+        render_mode: record.render_mode.clone(),
+        reason: record.render_reason.clone(),
+        width: record.width,
+        height: record.height,
+    });
     Ok(ScenarioResult {
         id: scenario.id.to_string(),
         title: scenario.title.to_string(),
@@ -158,6 +168,7 @@ fn execute_scenario(scenario: &Scenario) -> Result<ScenarioResult, String> {
         final_shape,
         final_volume,
         error,
+        visual,
     })
 }
 

@@ -6,10 +6,11 @@ use occt_topo::shape::TopoShape;
 use occt_topo::topo_tools::faces_of;
 
 use crate::feature::{
-    normalize_constrained_profile, normalize_sketch_holes, revolve_axis, sketch_plane,
-    validate_extrude, validate_revolve, BooleanOp, Feature, Plane, RevolveAxis,
+    resolve_sketch_holes, resolve_sketch_profile, resolved_frame, revolve_axis_with_frame,
+    sketch_plane_with_frame, validate_extrude, validate_revolve, BooleanOp, Feature, LocalFrame,
+    Plane, RevolveAxis,
 };
-use crate::sketch::SketchConstraint;
+use crate::sketch::{SketchConstraint, SketchEntity};
 
 use super::super::support::{feature_error, fuse_copy, BOOL_TOL};
 
@@ -17,7 +18,7 @@ pub(super) fn extrude_profile_solid(
     position: usize,
     feature: &Feature,
     frame: &occt_core::gp::GpPln,
-    plane: Plane,
+    normal: [f64; 3],
     profile: &[[f64; 2]],
     height: f64,
     context: &str,
@@ -26,7 +27,6 @@ pub(super) fn extrude_profile_solid(
         .iter()
         .map(|point| GpPnt2d::new(point[0], point[1]))
         .collect();
-    let normal = plane.normal();
     let displacement = GpVec::new(
         normal[0] * height,
         normal[1] * height,
@@ -99,6 +99,7 @@ pub(super) fn subtract_hole_solid(
     Ok(cut.shape)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_extrude_shape(
     position: usize,
     feature: &Feature,
@@ -106,19 +107,26 @@ pub(super) fn build_extrude_shape(
     profile: &[[f64; 2]],
     holes: &[Vec<[f64; 2]>],
     constraints: &[SketchConstraint],
+    entities: &[SketchEntity],
+    hole_entities: &[Vec<SketchEntity>],
+    local_frame: Option<&LocalFrame>,
     height: f64,
 ) -> Result<TopoShape, String> {
-    let normalized = normalize_constrained_profile(profile, constraints)
+    let normalized = resolve_sketch_profile(profile, constraints, entities)
         .map_err(|err| feature_error(position, feature, &err))?;
-    let normalized_holes = normalize_sketch_holes(&normalized, holes)
+    let normalized_holes = resolve_sketch_holes(&normalized, holes, hole_entities)
         .map_err(|err| feature_error(position, feature, &err))?;
     validate_extrude(height).map_err(|err| feature_error(position, feature, &err))?;
-    let frame = sketch_plane(plane).map_err(|err| feature_error(position, feature, &err))?;
+    let resolved = resolved_frame(plane, local_frame)
+        .map_err(|err| feature_error(position, feature, &err))?;
+    let normal = resolved.normal();
+    let sketch_frame = sketch_plane_with_frame(plane, local_frame)
+        .map_err(|err| feature_error(position, feature, &err))?;
     let mut shape = extrude_profile_solid(
         position,
         feature,
-        &frame,
-        plane,
+        &sketch_frame,
+        normal,
         &normalized,
         height,
         "extrude",
@@ -127,8 +135,8 @@ pub(super) fn build_extrude_shape(
         let hole_solid = extrude_profile_solid(
             position,
             feature,
-            &frame,
-            plane,
+            &sketch_frame,
+            normal,
             hole,
             height,
             &format!("extrude hole {index}"),
@@ -144,6 +152,7 @@ pub(super) fn build_extrude_shape(
     Ok(shape)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_revolve_shape(
     position: usize,
     feature: &Feature,
@@ -151,12 +160,15 @@ pub(super) fn build_revolve_shape(
     profile: &[[f64; 2]],
     holes: &[Vec<[f64; 2]>],
     constraints: &[SketchConstraint],
+    entities: &[SketchEntity],
+    hole_entities: &[Vec<SketchEntity>],
+    local_frame: Option<&LocalFrame>,
     axis: RevolveAxis,
     angle_deg: f64,
 ) -> Result<TopoShape, String> {
-    let normalized = normalize_constrained_profile(profile, constraints)
+    let normalized = resolve_sketch_profile(profile, constraints, entities)
         .map_err(|err| feature_error(position, feature, &err))?;
-    let normalized_holes = normalize_sketch_holes(&normalized, holes)
+    let normalized_holes = resolve_sketch_holes(&normalized, holes, hole_entities)
         .map_err(|err| feature_error(position, feature, &err))?;
     validate_revolve(plane, &normalized, axis, angle_deg)
         .map_err(|err| feature_error(position, feature, &err))?;
@@ -164,8 +176,10 @@ pub(super) fn build_revolve_shape(
         validate_revolve(plane, hole, axis, angle_deg)
             .map_err(|err| feature_error(position, feature, &format!("hole {index}: {err}")))?;
     }
-    let frame = sketch_plane(plane).map_err(|err| feature_error(position, feature, &err))?;
-    let line = revolve_axis(axis).map_err(|err| feature_error(position, feature, &err))?;
+    let frame = sketch_plane_with_frame(plane, local_frame)
+        .map_err(|err| feature_error(position, feature, &err))?;
+    let line = revolve_axis_with_frame(plane, local_frame, axis)
+        .map_err(|err| feature_error(position, feature, &err))?;
     let mut shape = revolve_profile_solid(
         position,
         feature,

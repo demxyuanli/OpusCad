@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import {
@@ -17,7 +17,8 @@ import { useInlineConfirm } from "./useInlineConfirm";
 
 type SandboxPanelProps = {
   sending: boolean;
-  onSendPrompt: (prompt: string) => void;
+  onLoadImport: (path: string) => void;
+  onDocumentOpened: () => void;
   onError: (message: string) => void;
 };
 
@@ -231,11 +232,17 @@ function sameListing(a: SandboxListing | null, b: SandboxListing): boolean {
   );
 }
 
-function SandboxPanel({ sending, onSendPrompt, onError }: SandboxPanelProps) {
+function SandboxPanel({
+  sending,
+  onLoadImport,
+  onDocumentOpened,
+  onError,
+}: SandboxPanelProps) {
   const { t } = useI18n();
   const [listing, setListing] = useState<SandboxListing | null>(null);
   const [busy, setBusy] = useState("");
   const [projectName, setProjectName] = useState("project");
+  const [overwriteProject, setOverwriteProject] = useState(false);
   const {
     pending: pendingDelete,
     request: requestConfirmDelete,
@@ -344,13 +351,22 @@ function SandboxPanel({ sending, onSendPrompt, onError }: SandboxPanelProps) {
       if (dir === "projects") {
         setBusy(`load:${dir}/${file.name}`);
         loadProjectFile(file.relative_path)
+          .then(() => onDocumentOpened())
           .catch((error) => onError(String(error)))
           .finally(() => setBusy(""));
         return;
       }
-      onSendPrompt(`Import ${file.relative_path}`);
+      onLoadImport(file.relative_path);
     },
-    [onSendPrompt, onError],
+    [onLoadImport, onDocumentOpened, onError],
+  );
+
+  const targetProjectName = useMemo(() => {
+    const trimmed = (projectName.trim() || "project").toLowerCase();
+    return trimmed.endsWith(".opuscad") ? trimmed : `${trimmed}.opuscad`;
+  }, [projectName]);
+  const projectExists = Boolean(
+    listing?.projects.some((file) => file.name.toLowerCase() === targetProjectName),
   );
 
   const handleSaveProject = useCallback(
@@ -361,12 +377,16 @@ function SandboxPanel({ sending, onSendPrompt, onError }: SandboxPanelProps) {
         return;
       }
       setBusy("save-project");
-      saveProjectFile(trimmed)
-        .then(applyListing)
+      saveProjectFile(trimmed, overwriteProject)
+        .then((next) => {
+          applyListing(next);
+          setOverwriteProject(false);
+          onDocumentOpened();
+        })
         .catch((error) => onError(String(error)))
         .finally(() => setBusy(""));
     },
-    [projectName, applyListing, onError],
+    [projectName, overwriteProject, applyListing, onDocumentOpened, onError],
   );
 
   const picking = busy === "pick";
@@ -422,15 +442,32 @@ function SandboxPanel({ sending, onSendPrompt, onError }: SandboxPanelProps) {
         <input
           className="sandbox-input"
           value={projectName}
-          onChange={(event) => setProjectName(event.target.value)}
+          onChange={(event) => {
+            setProjectName(event.target.value);
+            setOverwriteProject(false);
+          }}
           placeholder={t("sandbox.projectPlaceholder")}
           spellCheck={false}
           aria-label={t("sandbox.projectNameAria")}
         />
+        {projectExists ? (
+          <label className="sandbox-overwrite">
+            <input
+              type="checkbox"
+              checked={overwriteProject}
+              onChange={(event) => setOverwriteProject(event.target.checked)}
+            />
+            <span>{t("file.overwriteProject", { name: targetProjectName })}</span>
+          </label>
+        ) : null}
         <button
           type="submit"
           className="sandbox-button primary"
-          disabled={Boolean(busy) || !projectName.trim()}
+          disabled={
+            Boolean(busy) ||
+            !projectName.trim() ||
+            (projectExists && !overwriteProject)
+          }
           title={t("sandbox.saveTitle")}
         >
           {saving ? t("sandbox.saving") : t("sandbox.saveCurrent")}

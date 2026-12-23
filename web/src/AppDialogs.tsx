@@ -32,6 +32,8 @@ type AppDialogsProps = {
   historySearchBusy: boolean;
   onSearchHistory: (query: string) => void;
   backups: SessionBackupInfo[];
+  errorText?: string;
+  notice?: string;
   onBackupHistory: () => void;
   onRestoreBackup: (file: string) => void;
   onDeleteBackup: (file: string) => void;
@@ -66,6 +68,8 @@ export default function AppDialogs({
   historySearchBusy,
   onSearchHistory,
   backups,
+  errorText,
+  notice,
   onBackupHistory,
   onRestoreBackup,
   onDeleteBackup,
@@ -109,6 +113,8 @@ export default function AppDialogs({
           onRestoreBackup={onRestoreBackup}
           onDeleteBackup={onDeleteBackup}
           sending={sending}
+          errorText={errorText}
+          notice={notice}
           onClose={onCloseHistory}
           onRefresh={onLoadHistory}
           onArchive={onArchiveHistory}

@@ -9,5 +9,8 @@ harness-ai = { path = "../harness-ai" }
 harness-agent = { path = "../harness-agent" }
 harness-cad = { path = "../harness-cad" }
 harness-plugin = { path = "../harness-plugin" }
+harness-viz = { path = "../harness-viz" }
+base64 = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"

@@ -1,9 +1,8 @@
-import { useEffect } from "react";
-
 import HelpPanel from "./HelpPanel";
 import { useI18n } from "./i18n";
 import { HelpIcon } from "./Icons";
 import type { HarnessSnapshot } from "./types";
+import { useModalFocus } from "./useModalFocus";
 
 type HelpDialogProps = {
   harness: HarnessSnapshot | null;
@@ -12,16 +11,7 @@ type HelpDialogProps = {
 
 export default function HelpDialog({ harness, onClose }: HelpDialogProps) {
   const { t } = useI18n();
-
-  useEffect(() => {
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  const modalRef = useModalFocus<HTMLDivElement>(onClose);
 
   return (
     <div
@@ -33,10 +23,12 @@ export default function HelpDialog({ harness, onClose }: HelpDialogProps) {
       }}
     >
       <div
+        ref={modalRef}
         className="help-modal"
         role="dialog"
         aria-modal="true"
         aria-label={t("help.dialogTitle")}
+        tabIndex={-1}
       >
         <div className="help-modal-head">
           <div className="help-modal-heading">

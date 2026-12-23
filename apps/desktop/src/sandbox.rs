@@ -1,8 +1,10 @@
 //! Sandbox workspace management: listing, importing, and deleting CAD files.
 
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+
+use harness_agent::path_policy;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -77,13 +79,7 @@ pub struct SandboxListing {
 }
 
 pub fn ensure_dirs(root: &Path) -> Result<PathBuf, String> {
-    fs::create_dir_all(root).map_err(|err| format!("failed to create sandbox root: {err}"))?;
-    for dir in ["exports", "imports", "projects"] {
-        fs::create_dir_all(root.join(dir))
-            .map_err(|err| format!("failed to create sandbox directory '{dir}': {err}"))?;
-    }
-    root.canonicalize()
-        .map_err(|err| format!("failed to resolve sandbox directory: {err}"))
+    path_policy::ensure_sandbox_dirs(root)
 }
 
 fn dir_path(root: &Path, dir: &str) -> Result<PathBuf, String> {
@@ -93,104 +89,34 @@ fn dir_path(root: &Path, dir: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Resolve an import request to a canonical regular file inside `imports/`.
+pub fn resolve_import_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    path_policy::resolve_import_file(root, raw)
+}
+
+/// Resolve an export request to a canonical target path inside `exports/`.
+pub fn resolve_export_path(root: &Path, file_name: &str) -> Result<PathBuf, String> {
+    path_policy::resolve_export_target(root, file_name)
+}
+
 pub fn project_file_name(raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("project name is empty".to_string());
-    }
-    let invalid = |c: char| {
-        c.is_control()
-            || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-    };
-    if trimmed.chars().any(invalid) {
-        return Err(format!("project name contains invalid characters: {trimmed}"));
-    }
-    let name = trimmed.trim_end_matches(['.', ' ']).to_string();
-    if name.is_empty() || name == "." || name == ".." {
-        return Err(format!("project name is invalid: {trimmed}"));
-    }
-    let base = name.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (base.len() == 4
-            && (base.starts_with("COM") || base.starts_with("LPT"))
-            && base.as_bytes()[3].is_ascii_digit());
-    if reserved {
-        return Err(format!("project name is a reserved device name: {trimmed}"));
-    }
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with(harness_cad::PROJECT_EXTENSION)
-        || lower.ends_with(harness_cad::LEGACY_PROJECT_EXTENSION)
-    {
-        Ok(name)
-    } else {
-        Ok(format!("{name}{}", harness_cad::PROJECT_EXTENSION))
-    }
+    path_policy::project_file_name(raw)
+}
+
+pub fn export_file_name(raw: &str, extension: &str) -> Result<String, String> {
+    path_policy::export_file_name(raw, extension)
 }
 
 pub fn resolve_project_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("project path is empty".to_string());
-    }
-    let root = ensure_dirs(root)?;
-    let projects = root
-        .join("projects")
-        .canonicalize()
-        .map_err(|err| format!("failed to resolve projects directory: {err}"))?;
-    let candidate = Path::new(trimmed);
-    let mut joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else if candidate.components().count() == 1 && !trimmed.contains(['/', '\\']) {
-        projects.join(candidate)
-    } else {
-        if candidate.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        }) {
-            return Err(format!(
-                "project path must be relative to the sandbox root: {trimmed}"
-            ));
-        }
-        root.join(candidate)
-    };
-    if !joined.exists() && joined.extension().is_none() {
-        let current = joined.with_extension(harness_cad::PROJECT_EXTENSION.trim_start_matches('.'));
-        if current.exists() {
-            joined = current;
-        } else {
-            let legacy =
-                joined.with_extension(harness_cad::LEGACY_PROJECT_EXTENSION.trim_start_matches('.'));
-            if legacy.exists() {
-                joined = legacy;
-            }
-        }
-    }
-    let canonical = joined
-        .canonicalize()
-        .map_err(|err| format!("failed to access project file '{trimmed}': {err}"))?;
-    if !canonical.starts_with(&projects) {
-        return Err(format!(
-            "project path must stay inside the projects directory: {trimmed}"
-        ));
-    }
-    if !canonical.is_file() {
-        return Err(format!("project path is not a file: {trimmed}"));
-    }
-    Ok(canonical)
+    path_policy::resolve_project_file(root, raw)
+}
+
+pub fn resolve_project_save_target(root: &Path, file_name: &str) -> Result<PathBuf, String> {
+    path_policy::resolve_project_save_target(root, file_name)
 }
 
 fn safe_file_name(name: &str) -> Result<&str, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains('\0') {
-        return Err(format!("invalid sandbox file name: {name}"));
-    }
-    let mut components = Path::new(trimmed).components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(_)), None) => Ok(trimmed),
-        _ => Err(format!("sandbox file name must not contain path separators: {name}")),
-    }
+    path_policy::safe_file_name(name)
 }
 
 fn describe_file(dir: &str, name: &str, path: &Path) -> Result<SandboxFile, String> {

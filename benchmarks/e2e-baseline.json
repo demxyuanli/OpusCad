@@ -1,0 +1,82 @@
+{
+  "format": "opuscad-e2e-baseline",
+  "version": 1,
+  "suite": "scripted",
+  "scenarios": [
+    {
+      "id": "north_star_plate",
+      "prompt": "Create a 120 x 80 x 10 mm mounting plate with four 8 mm diameter through holes at (20,20), (100,20), (20,60), (100,60), R3 fillets on the four vertical corners, then measure it and export a STEP file named north_star_plate.",
+      "assertions": [
+        "turn_completed_without_error",
+        "geometry_verified",
+        "intent_assertions_passed",
+        "evidence_bound_to_final_revision",
+        "export_artifact_present"
+      ],
+      "expected_measurements": {
+        "bbox_x": 120.0,
+        "bbox_y": 80.0,
+        "bbox_z": 10.0,
+        "fillet_radius": 3.0,
+        "hole_count": 4.0,
+        "hole_diameter": 8.0,
+        "surface_area": 23736.535,
+        "volume": 93912.124
+      },
+      "pass": true
+    },
+    {
+      "id": "parameterized_plate_export",
+      "prompt": "Create a 60 x 40 x 5 mm box, expose its width as parameter w, change w to 80, measure the result, save the project as e2e_plate, and export a STEP file named e2e_plate.",
+      "assertions": [
+        "turn_completed_without_error",
+        "geometry_verified",
+        "intent_assertions_passed",
+        "parameter_binding_evaluated",
+        "evidence_bound_to_final_revision",
+        "project_artifact_present",
+        "export_artifact_present"
+      ],
+      "expected_measurements": {
+        "bbox_x": 80.0,
+        "bbox_y": 40.0,
+        "bbox_z": 5.0,
+        "hole_count": 0.0,
+        "surface_area": 7600.0,
+        "volume": 16000.0
+      },
+      "pass": true
+    }
+  ],
+  "metrics": {
+    "total": 2,
+    "passed": 2,
+    "failed": 0,
+    "skipped": 0,
+    "pass_rate": 1.0,
+    "tool_calls": 15,
+    "tool_failures": 0,
+    "evidence_stored": 0,
+    "evidence_recomputed": 17,
+    "variance": 0.0
+  },
+  "model": {
+    "provider": "scripted",
+    "model": "deterministic-script",
+    "version": "1",
+    "temperature": 0.0,
+    "repeats": 1
+  },
+  "flakiness_tolerance": 0.0,
+  "measurement_tolerance": 2.0,
+  "failure_categories": [
+    "harness_error",
+    "model_failure",
+    "missing_tool_use",
+    "geometry_failed",
+    "intent_failed",
+    "measurement_mismatch",
+    "artifact_missing",
+    "evidence_mismatch"
+  ]
+}

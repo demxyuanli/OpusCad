@@ -132,6 +132,21 @@ function EvalPanel({ onError }: EvalPanelProps) {
                       })}
                     </span>
                   ) : null}
+                  {scenario.visual ? (
+                    <span
+                      className={`eval-chip ${
+                        scenario.visual.render_mode === "real"
+                          ? "is-visual-real"
+                          : "is-visual-simulated"
+                      }`}
+                      title={scenario.visual.reason}
+                    >
+                      {scenario.visual.render_mode === "real"
+                        ? t("eval.visualReal")
+                        : t("eval.visualSimulated")}{" "}
+                      {scenario.visual.width}x{scenario.visual.height}
+                    </span>
+                  ) : null}
                 </div>
                 {scenario.final_shape ? (
                   <div className="eval-row-shape">{scenario.final_shape}</div>

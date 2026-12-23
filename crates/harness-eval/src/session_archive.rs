@@ -36,6 +36,7 @@ fn sample_snapshot() -> HarnessSnapshot {
             label: "Initial box".to_string(),
             timeline_len: 2,
             history_len: 1,
+            ..Default::default()
         },
         CheckpointInfo {
             id: "CP-02".to_string(),
@@ -43,6 +44,7 @@ fn sample_snapshot() -> HarnessSnapshot {
             label: "Filleted box".to_string(),
             timeline_len: 4,
             history_len: 2,
+            ..Default::default()
         },
     ];
     snapshot.timeline.push(TimelineEntry {
@@ -185,6 +187,7 @@ fn verify_checkpoint_restore_rollback(run: &ScenarioRun<'_>) -> Result<(), Strin
         label: "Initial box".to_string(),
         timeline_len: 2,
         history_len: 1,
+        ..Default::default()
     }];
     let cp1_new = r#"{"checkpoint":"CP-01","version":"new"}"#;
     let cp1_old = r#"{"checkpoint":"CP-01","version":"old"}"#;
@@ -529,7 +532,7 @@ fn verify_backup_restore_lifecycle(run: &ScenarioRun<'_>) -> Result<(), String> 
         || listed[0].file != "session-backup-test.db"
         || listed[0].relative_path != "exports/session-backup-test.db"
         || !listed[0].valid
-        || listed[0].schema_version != 2
+        || listed[0].schema_version != session_db::SCHEMA_VERSION
         || listed[0].sessions != 1
         || listed[0].archived != 0
         || listed[0].checkpoints != 1
@@ -588,7 +591,7 @@ fn verify_backup_restore_lifecycle(run: &ScenarioRun<'_>) -> Result<(), String> 
 
     let outcome = session_db::restore_backup(&sessions_dir, &exports_dir, "session-backup-test.db")?;
     if outcome.backup_file != "session-backup-test.db"
-        || outcome.schema_version != 2
+        || outcome.schema_version != session_db::SCHEMA_VERSION
         || outcome.sessions != 1
         || outcome.archived != 0
         || outcome.checkpoints != 1

@@ -8,9 +8,10 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 
 use crate::session_db::{
-    self, display_path, list_checkpoints_conn, load_messages_for, now_ms, parse_snapshot,
+    self, display_path, list_stored_checkpoints_conn, load_messages_for, now_ms, parse_snapshot,
     read_workspace_slot, replace_messages, replace_timeline_entries, save_workspace_slot,
-    upsert_checkpoint_row, upsert_session_row, ACTIVE_SCOPE,
+    upsert_checkpoint_row_scoped, upsert_session_row, CheckpointMeta, StoredCheckpoint,
+    ACTIVE_SCOPE,
 };
 use crate::transcript::file_stamp;
 use crate::HarnessSnapshot;
@@ -28,10 +29,19 @@ pub struct ArchivedSession {
 /// Prepared checkpoint restore with enough prior state to roll back.
 pub struct CheckpointRestore {
     sessions_dir: PathBuf,
-    files: Vec<(String, String)>,
-    backups: Vec<(String, String)>,
+    files: Vec<(String, String, CheckpointMeta)>,
+    backups: Vec<(String, String, CheckpointMeta)>,
     stale: Vec<String>,
     applied: bool,
+}
+
+fn stored_meta(record: &StoredCheckpoint) -> CheckpointMeta {
+    CheckpointMeta {
+        tab_id: record.tab_id.clone(),
+        document_id: record.document_id.clone(),
+        revision_id: record.revision_id,
+        status: record.status.clone(),
+    }
 }
 
 impl CheckpointRestore {
@@ -50,8 +60,8 @@ impl CheckpointRestore {
         )
         .map_err(|err| format!("failed to clear active checkpoints: {err}"))?;
         let now = now_ms();
-        for (id, payload) in &self.files {
-            upsert_checkpoint_row(&tx, ACTIVE_SCOPE, id, payload, now)?;
+        for (id, payload, meta) in &self.files {
+            upsert_checkpoint_row_scoped(&tx, ACTIVE_SCOPE, id, meta, payload, now)?;
         }
         tx.commit()
             .map_err(|err| format!("failed to commit checkpoint restore: {err}"))?;
@@ -75,8 +85,8 @@ impl CheckpointRestore {
             params![ACTIVE_SCOPE],
         );
         let now = now_ms();
-        for (id, payload) in &self.backups {
-            let _ = upsert_checkpoint_row(&tx, ACTIVE_SCOPE, id, payload, now);
+        for (id, payload, meta) in &self.backups {
+            let _ = upsert_checkpoint_row_scoped(&tx, ACTIVE_SCOPE, id, meta, payload, now);
         }
         let _ = tx.commit();
     }
@@ -179,16 +189,31 @@ fn copy_referenced_checkpoints(
         if !valid_id(&checkpoint.id) {
             continue;
         }
-        let payload: Option<String> = conn
+        let row: Option<(String, String, i64, String, String)> = conn
             .query_row(
-                "SELECT payload_json FROM checkpoints WHERE scope = ?1 AND checkpoint_id = ?2",
+                "SELECT tab_id, document_id, revision_id, status, payload_json
+                 FROM checkpoints WHERE scope = ?1 AND checkpoint_id = ?2",
                 params![ACTIVE_SCOPE, checkpoint.id],
-                |row| row.get(0),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|err| format!("failed to read active checkpoint '{}': {err}", checkpoint.id))?;
-        if let Some(payload) = payload {
-            upsert_checkpoint_row(conn, archive_id, &checkpoint.id, &payload, now)?;
+        if let Some((tab_id, document_id, revision_id, status, payload)) = row {
+            let meta = CheckpointMeta {
+                tab_id,
+                document_id,
+                revision_id: revision_id.max(0) as u64,
+                status,
+            };
+            upsert_checkpoint_row_scoped(conn, archive_id, &checkpoint.id, &meta, &payload, now)?;
         }
     }
     Ok(())
@@ -296,16 +321,24 @@ pub fn prepare_checkpoint_restore(
     if exists.is_none() {
         return Err(format!("archived session '{archive_id}' was not found"));
     }
-    let files = list_checkpoints_conn(&conn, archive_id)?;
-    let backups = list_checkpoints_conn(&conn, ACTIVE_SCOPE)?;
+    let files: Vec<(String, String, CheckpointMeta)> =
+        list_stored_checkpoints_conn(&conn, archive_id)?
+            .into_iter()
+            .map(|record| (record.id.clone(), record.payload.clone(), stored_meta(&record)))
+            .collect();
+    let backups: Vec<(String, String, CheckpointMeta)> =
+        list_stored_checkpoints_conn(&conn, ACTIVE_SCOPE)?
+            .into_iter()
+            .map(|record| (record.id.clone(), record.payload.clone(), stored_meta(&record)))
+            .collect();
     let archived_ids: BTreeSet<String> = files
         .iter()
-        .map(|(id, _)| id.to_ascii_lowercase())
+        .map(|(id, _, _)| id.to_ascii_lowercase())
         .collect();
     let stale = backups
         .iter()
-        .filter(|(id, _)| !archived_ids.contains(&id.to_ascii_lowercase()))
-        .map(|(id, _)| id.clone())
+        .filter(|(id, _, _)| !archived_ids.contains(&id.to_ascii_lowercase()))
+        .map(|(id, _, _)| id.clone())
         .collect();
     Ok(CheckpointRestore {
         sessions_dir: sessions_dir.to_path_buf(),

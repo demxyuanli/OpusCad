@@ -10,6 +10,7 @@ use occt_topo::primitives::BRepPrimBox;
 use occt_topo::shape::{Edge, TopoShape};
 use occt_topo::topo_tools::{edges_of, edges_of_wire, faces_of, vertices_of, wires_of_face};
 
+use crate::evidence::Measurement;
 use crate::model::BuildMeta;
 
 fn shape_bounds(shape: &TopoShape) -> Result<([f64; 3], [f64; 3]), String> {
@@ -48,6 +49,159 @@ pub fn measure_shape(shape: &TopoShape, deflection: f64, meta: &BuildMeta) -> Re
         edges,
         vertices,
     ))
+}
+
+/// Measure one B-Rep face by 0-based face index: exact surface area, boundary
+/// loop counts, tessellated centroid, and bounding box in kernel coordinates.
+pub fn face_report(shape: &TopoShape, face_id: usize, deflection: f64) -> Result<String, String> {
+    let faces = faces_of(shape);
+    let Some(face) = faces.get(face_id) else {
+        return Err(format!(
+            "face index {face_id} out of range; active model has {} faces (0..{})",
+            faces.len(),
+            faces.len().saturating_sub(1)
+        ));
+    };
+    let area = brep_gprop::surface_area(face, deflection);
+    if !area.is_finite() || area <= 0.0 {
+        return Err(format!("face {face_id} has no measurable surface area"));
+    }
+    let wires = wires_of_face(face);
+    let boundary_edges: usize = wires.iter().map(|wire| edges_of_wire(wire).len()).sum();
+    let (min, max) = shape_bounds(face)?;
+    let (vertices, triangles) = occt_topo::wireframe::face_to_triangles(face, deflection.max(0.01));
+    let mut tri_area = 0.0f64;
+    let mut centroid = [0.0f64; 3];
+    for triangle in &triangles {
+        let (Some(a), Some(b), Some(c)) = (
+            vertices.get(triangle.n0),
+            vertices.get(triangle.n1),
+            vertices.get(triangle.n2),
+        ) else {
+            continue;
+        };
+        let ab = [b.x() - a.x(), b.y() - a.y(), b.z() - a.z()];
+        let ac = [c.x() - a.x(), c.y() - a.y(), c.z() - a.z()];
+        let cross = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        let patch = 0.5
+            * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        if !patch.is_finite() || patch <= 0.0 {
+            continue;
+        }
+        tri_area += patch;
+        centroid[0] += (a.x() + b.x() + c.x()) / 3.0 * patch;
+        centroid[1] += (a.y() + b.y() + c.y()) / 3.0 * patch;
+        centroid[2] += (a.z() + b.z() + c.z()) / 3.0 * patch;
+    }
+    if tri_area > 0.0 {
+        centroid = [
+            centroid[0] / tri_area,
+            centroid[1] / tri_area,
+            centroid[2] / tri_area,
+        ];
+    } else {
+        centroid = [
+            (min[0] + max[0]) * 0.5,
+            (min[1] + max[1]) * 0.5,
+            (min[2] + max[2]) * 0.5,
+        ];
+    }
+    Ok(format!(
+        "face_id: {face_id}\nface_area: {area:.3}\nface_centroid: [{:.3}, {:.3}, {:.3}]\nface_bbox_min: [{:.3}, {:.3}, {:.3}]\nface_bbox_max: [{:.3}, {:.3}, {:.3}]\nface_wires: {}\nface_boundary_edges: {boundary_edges}\nfaces_total: {}\nface_triangles: {}\nface_mesh_area: {:.3}\nquery: ok",
+        centroid[0],
+        centroid[1],
+        centroid[2],
+        min[0],
+        min[1],
+        min[2],
+        max[0],
+        max[1],
+        max[2],
+        wires.len(),
+        faces.len(),
+        triangles.len(),
+        tri_area
+    ))
+}
+
+/// Parse face metric lines from a [`face_report`] into structured evidence
+/// measurements, optionally prefixed (for example `before_` / `after_`).
+pub fn face_measurements(report: &str, prefix: &str) -> Vec<Measurement> {
+    let mut measurements = Vec::new();
+    for line in report.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        if !matches!(
+            key,
+            "face_id"
+                | "face_area"
+                | "face_wires"
+                | "face_boundary_edges"
+                | "face_triangles"
+                | "face_mesh_area"
+        ) {
+            continue;
+        }
+        let Ok(number) = value.trim().parse::<f64>() else {
+            continue;
+        };
+        if !number.is_finite() {
+            continue;
+        }
+        measurements.push(Measurement {
+            name: format!("{prefix}{key}"),
+            value: number,
+            unit: if key == "face_area" || key == "face_mesh_area" {
+                "document_unit^2".to_string()
+            } else {
+                String::new()
+            },
+            expected: None,
+            tolerance: None,
+            method: "brep_face_query".to_string(),
+        });
+    }
+    measurements
+}
+
+/// Parse whole-shape volume and surface area from [`measure_shape`] output
+/// into evidence measurements with an optional prefix.
+pub fn shape_measurements(report: &str, unit: &str, prefix: &str) -> Vec<Measurement> {
+    let mut measurements = Vec::new();
+    for line in report.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        if !matches!(key, "volume" | "surface_area") {
+            continue;
+        }
+        let Ok(number) = value.trim().parse::<f64>() else {
+            continue;
+        };
+        if !number.is_finite() {
+            continue;
+        }
+        measurements.push(Measurement {
+            name: format!("{prefix}{key}"),
+            value: number,
+            unit: if key == "surface_area" {
+                format!("{unit}^2")
+            } else {
+                unit.to_string()
+            },
+            expected: None,
+            tolerance: None,
+            method: "brep_gprop".to_string(),
+        });
+    }
+    measurements
 }
 
 /// Describe an edge's curve family and whether it is closed.

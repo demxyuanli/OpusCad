@@ -16,6 +16,7 @@ import {
   type ThemeId,
 } from "./appearance";
 import { LOCALE_OPTIONS, localeLabel, tr, useI18n } from "./i18n";
+import { useModalFocus } from "./useModalFocus";
 
 type AppearanceSettingsProps = {
   settings: AppearanceSettings;
@@ -39,16 +40,7 @@ function AppearanceSettings({ settings, onClose, onSave, onPreview }: Appearance
     onClose();
   };
 
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        applyAppearance(settings);
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, settings]);
+  const modalRef = useModalFocus<HTMLDivElement>(handleCancel);
 
   const update = <K extends keyof AppearanceSettings>(key: K, value: AppearanceSettings[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -106,10 +98,12 @@ function AppearanceSettings({ settings, onClose, onSave, onPreview }: Appearance
       }}
     >
       <div
+        ref={modalRef}
         className="provider-modal appearance-modal"
         role="dialog"
         aria-modal="true"
         aria-label={t("settings.dialogAria")}
+        tabIndex={-1}
       >
         <div className="provider-modal-head">
           <div>

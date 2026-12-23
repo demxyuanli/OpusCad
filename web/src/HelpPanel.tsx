@@ -66,7 +66,7 @@ export default function HelpPanel({ harness }: HelpPanelProps) {
           <span className="help-nav-copy">
             <strong>
               {t("help.topicDesign")}
-              <span className="help-nav-tag">v2.0</span>
+              <span className="help-nav-tag">v3.0</span>
             </strong>
             <small>{t("help.topicDesignDesc")}</small>
           </span>

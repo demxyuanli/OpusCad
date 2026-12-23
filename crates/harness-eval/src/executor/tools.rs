@@ -1,16 +1,21 @@
 //! ToolExecutor implementation and sandbox file helpers for the headless executor.
 
 use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
 
+use base64::Engine as _;
+use harness_agent::tools::{CaptureOutput, CAPTURE_RENDER_REAL, CAPTURE_RENDER_SIMULATED};
 use harness_agent::{ApprovalDecision, ApprovalRequest, ToolExecutor};
 use harness_cad::{
-    measure_shape, section_report, topology_report, BooleanOp, BooleanOperand, CadBuild,
-    CadDocument, CadSpec, DocumentHistory, ExportFormat, FeatureEdit, FeatureTarget,
-    ImportFormat, LoftSection, MirrorPlane, Plane, RevolveAxis, SketchConstraint,
+    face_measurements, face_mesh_metrics, face_report, measure_shape, section_report,
+    topology_report, BooleanOp, BooleanOperand, CadBuild, CadDocument, CadSpec, DocumentHistory,
+    ExportFormat, FeatureEdit, FeatureTarget, ImportFormat, LocalFrame, LoftSection, MirrorPlane,
+    Plane, RevolveAxis, SelectionTarget, SketchConstraint, SketchEntity,
 };
 use harness_plugin::PluginRegistry;
 
-use super::{ApprovalPolicy, FaultTarget, HeadlessExecutor, HistoryDirection};
+use super::{ApprovalPolicy, CaptureRecord, FaultTarget, HeadlessExecutor, HistoryDirection};
 
 const DISPLAY_MODES: [&str; 6] = [
     "shaded_with_edges",
@@ -23,6 +28,73 @@ const DISPLAY_MODES: [&str; 6] = [
 const EXAMPLE_SCENES: [&str; 3] = ["pbr_showcase", "rotating_cube", "hello_scene"];
 
 const TINY_PNG_BASE64: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+impl HeadlessExecutor {
+    fn resolve_face_target(
+        &self,
+        selection_id: Option<&str>,
+        face_id: Option<u32>,
+    ) -> Result<SelectionTarget, String> {
+        let document = self.current_document()?;
+        let document_id = document.document_id().to_string();
+        let revision_id = document.revision_id();
+        if let Some(requested) = selection_id.map(str::trim).filter(|id| !id.is_empty()) {
+            let Some(target) = self.selection.as_ref() else {
+                return Err(format!(
+                    "stale_selection: selection '{requested}' is no longer active; click the face again on revision {revision_id}"
+                ));
+            };
+            if target.selection_id != requested {
+                return Err(format!(
+                    "stale_selection: selection_id '{requested}' does not match the active selection '{}'",
+                    target.selection_id
+                ));
+            }
+            if !target.matches_scope(&document_id, revision_id) {
+                return Err(format!(
+                    "stale_selection: selection '{}' targets {}@{} but the active document is {}@{}",
+                    target.selection_id, target.document_id, target.revision_id, document_id, revision_id
+                ));
+            }
+            if let Some(explicit) = face_id {
+                if explicit != target.face_id {
+                    return Err(format!(
+                        "stale_selection: face_id {explicit} does not match selected face {}",
+                        target.face_id
+                    ));
+                }
+            }
+            return Ok(target.clone());
+        }
+        if let Some(explicit) = face_id {
+            face_report(document.shape(), explicit as usize, document.deflection())?;
+            let build = document.to_build()?;
+            let centroid = face_mesh_metrics(&build.mesh, &build.parts, explicit)
+                .map(|(_, centroid, _)| centroid)
+                .unwrap_or([0.0; 3]);
+            return Ok(SelectionTarget::face(
+                &document_id,
+                revision_id,
+                "document",
+                explicit,
+                centroid,
+                [0.0; 3],
+                None,
+            ));
+        }
+        match self.selection.as_ref() {
+            Some(target) if target.matches_scope(&document_id, revision_id) => Ok(target.clone()),
+            Some(target) => Err(format!(
+                "stale_selection: active selection '{}' targets {}@{} but the active document is {}@{}",
+                target.selection_id, target.document_id, target.revision_id, document_id, revision_id
+            )),
+            None => Err(format!(
+                "missing_selection: no face is selected on {}@{revision_id}; pass a selection_id or face_id",
+                document_id
+            )),
+        }
+    }
+}
 
 impl ToolExecutor for HeadlessExecutor {
     fn build_cad(&mut self, spec: &CadSpec) -> Result<CadBuild, String> {
@@ -92,14 +164,10 @@ impl ToolExecutor for HeadlessExecutor {
             .current
             .clone()
             .ok_or_else(|| "no active CAD model to export".to_string())?;
-        let base = sanitize_filename(filename)?;
-        let suffix = format!(".{}", format.extension());
-        let file_name = if base.to_ascii_lowercase().ends_with(&suffix) {
-            base
-        } else {
-            format!("{base}{suffix}")
-        };
-        let path = self.root.join("exports").join(&file_name);
+        let file_name =
+            harness_agent::path_policy::export_file_name(filename, format.extension())?;
+        let path =
+            harness_agent::path_policy::resolve_export_target(&self.root, &file_name)?;
         let info = document.export(format, &path, deflection)?;
         Ok(format!(
             "exported: {}\nformat: {}\npath: exports/{}\nbytes: {}",
@@ -113,6 +181,9 @@ impl ToolExecutor for HeadlessExecutor {
         format: Option<ImportFormat>,
         deflection: f64,
     ) -> Result<CadBuild, String> {
+        if let Some(message) = self.take_fault(FaultTarget::Import) {
+            return Err(message);
+        }
         let resolved = self.resolve_sandbox_file(path)?;
         let format = format
             .or_else(|| ImportFormat::from_path(&resolved))
@@ -262,6 +333,9 @@ impl ToolExecutor for HeadlessExecutor {
         profile: Vec<[f64; 2]>,
         holes: Vec<Vec<[f64; 2]>>,
         constraints: Vec<SketchConstraint>,
+        entities: Vec<SketchEntity>,
+        hole_entities: Vec<Vec<SketchEntity>>,
+        frame: Option<LocalFrame>,
         operation: BooleanOp,
         height: f64,
         deflection: f64,
@@ -270,11 +344,15 @@ impl ToolExecutor for HeadlessExecutor {
             return Err(message);
         }
         if let Some(mut next) = self.current.clone() {
-            next.apply_extrude_with(plane, profile, holes, constraints, operation, height)?;
+            next.apply_extrude_sketch(
+                plane, profile, holes, constraints, entities, hole_entities, frame, operation,
+                height,
+            )?;
             return self.commit_and_present(next);
         }
-        let document = CadDocument::from_extrude_with(
-            plane, profile, holes, constraints, operation, height, deflection,
+        let document = CadDocument::from_extrude_sketch(
+            plane, profile, holes, constraints, entities, hole_entities, frame, operation, height,
+            deflection,
         )?;
         self.commit_and_present(document)
     }
@@ -285,6 +363,9 @@ impl ToolExecutor for HeadlessExecutor {
         profile: Vec<[f64; 2]>,
         holes: Vec<Vec<[f64; 2]>>,
         constraints: Vec<SketchConstraint>,
+        entities: Vec<SketchEntity>,
+        hole_entities: Vec<Vec<SketchEntity>>,
+        frame: Option<LocalFrame>,
         operation: BooleanOp,
         axis: RevolveAxis,
         angle_deg: f64,
@@ -294,16 +375,20 @@ impl ToolExecutor for HeadlessExecutor {
             return Err(message);
         }
         if let Some(mut next) = self.current.clone() {
-            next.apply_revolve_with(
-                plane, profile, holes, constraints, operation, axis, angle_deg,
+            next.apply_revolve_sketch(
+                plane, profile, holes, constraints, entities, hole_entities, frame, operation,
+                axis, angle_deg,
             )?;
             return self.commit_and_present(next);
         }
-        let document = CadDocument::from_revolve_with(
+        let document = CadDocument::from_revolve_sketch(
             plane,
             profile,
             holes,
             constraints,
+            entities,
+            hole_entities,
+            frame,
             operation,
             axis,
             angle_deg,
@@ -316,6 +401,7 @@ impl ToolExecutor for HeadlessExecutor {
         &mut self,
         plane: Plane,
         sections: Vec<LoftSection>,
+        frame: Option<LocalFrame>,
         operation: BooleanOp,
         ruled: bool,
         deflection: f64,
@@ -324,11 +410,11 @@ impl ToolExecutor for HeadlessExecutor {
             return Err(message);
         }
         if let Some(mut next) = self.current.clone() {
-            next.apply_loft_with(plane, sections, operation, ruled)?;
+            next.apply_loft_framed(plane, sections, frame, operation, ruled)?;
             return self.commit_and_present(next);
         }
         let document =
-            CadDocument::from_loft_with(plane, sections, operation, ruled, deflection)?;
+            CadDocument::from_loft_framed(plane, sections, frame, operation, ruled, deflection)?;
         self.commit_and_present(document)
     }
 
@@ -338,6 +424,10 @@ impl ToolExecutor for HeadlessExecutor {
         profile: Vec<[f64; 2]>,
         holes: Vec<Vec<[f64; 2]>>,
         constraints: Vec<SketchConstraint>,
+        entities: Vec<SketchEntity>,
+        hole_entities: Vec<Vec<SketchEntity>>,
+        path_entities: Vec<SketchEntity>,
+        frame: Option<LocalFrame>,
         path: Vec<[f64; 2]>,
         operation: BooleanOp,
         ruled: bool,
@@ -347,13 +437,15 @@ impl ToolExecutor for HeadlessExecutor {
             return Err(message);
         }
         if let Some(mut next) = self.current.clone() {
-            next.apply_path_sweep(
-                plane, profile, holes, constraints, path, operation, ruled,
+            next.apply_path_sweep_sketch(
+                plane, profile, holes, constraints, entities, hole_entities, path_entities, frame,
+                path, operation, ruled,
             )?;
             return self.commit_and_present(next);
         }
-        let document = CadDocument::from_path_sweep_with(
-            plane, profile, holes, constraints, path, operation, ruled, deflection,
+        let document = CadDocument::from_path_sweep_sketch(
+            plane, profile, holes, constraints, entities, hole_entities, path_entities, frame,
+            path, operation, ruled, deflection,
         )?;
         self.commit_and_present(document)
     }
@@ -368,6 +460,56 @@ impl ToolExecutor for HeadlessExecutor {
         let mut next = self.current_document()?;
         next.apply_shell(thickness, opening_faces)?;
         self.commit_and_present(next)
+    }
+
+    fn face_measure(
+        &mut self,
+        selection_id: Option<&str>,
+        face_id: Option<u32>,
+    ) -> Result<String, String> {
+        if let Some(message) = self.take_fault(FaultTarget::Measure) {
+            return Err(message);
+        }
+        let target = self.resolve_face_target(selection_id, face_id)?;
+        let document = self.current_document()?;
+        let report = face_report(document.shape(), target.face_id as usize, document.deflection())?;
+        let build = document.to_build()?;
+        let measurements = face_measurements(&report, "");
+        self.refresh_evidence_with_target(&build, Some(&target), &measurements);
+        Ok(format!(
+            "{report}\nselection_id: {}\ntarget_node: {}\ntarget_face_id: {}\ntarget_revision: {}\nface_measure: ok",
+            target.selection_id, target.node_id, target.face_id, target.revision_id
+        ))
+    }
+
+    fn face_shell(
+        &mut self,
+        selection_id: Option<&str>,
+        face_id: Option<u32>,
+        thickness: f64,
+    ) -> Result<(CadBuild, SelectionTarget), String> {
+        let target = self.resolve_face_target(selection_id, face_id)?;
+        let mut next = self.current_document()?;
+        let face_index = target.face_id as usize;
+        let before_face = face_report(next.shape(), face_index, next.deflection())?;
+        let before_shape = measure_shape(next.shape(), next.deflection(), next.meta())?;
+        let unit = next.unit().as_str().to_string();
+        let mut extra_measurements = face_measurements(&before_face, "before_");
+        extra_measurements.extend(harness_cad::shape_measurements(
+            &before_shape,
+            &unit,
+            "before_",
+        ));
+        next.apply_shell(thickness, &[face_index])?;
+        let after_shape = measure_shape(next.shape(), next.deflection(), next.meta())?;
+        extra_measurements.extend(harness_cad::shape_measurements(
+            &after_shape,
+            &unit,
+            "after_",
+        ));
+        let build =
+            self.commit_and_present_with_target(next, Some(target.clone()), &extra_measurements)?;
+        Ok((build, target))
     }
 
     fn pattern(
@@ -434,18 +576,60 @@ impl ToolExecutor for HeadlessExecutor {
         &mut self,
         width: u32,
         height: u32,
-    ) -> Result<harness_agent::tools::CaptureOutput, String> {
+    ) -> Result<CaptureOutput, String> {
         if let Some(message) = self.take_fault(FaultTarget::Capture) {
             return Err(message);
         }
         if self.current.is_none() {
             return Err("no active CAD model to capture".to_string());
         }
-        self.capture_seq += 1;
-        let name = format!("capture-{:03}.png", self.capture_seq);
         let dir = self.root.join("captures");
         fs::create_dir_all(&dir)
             .map_err(|err| format!("failed to create captures directory: {err}"))?;
+        if let Some(error) = self.viewport_error.clone() {
+            return Err(format!(
+                "real viewport capture requested via OPUSCAD_EVAL_CAPTURE_HWND but the viewport host is unavailable: {error}"
+            ));
+        }
+        if let Some(host) = self.viewport_host.as_ref() {
+            let document = self.current_document()?;
+            let build = document.to_build()?;
+            if !build.verification.passed {
+                return Err(format!(
+                    "geometry verification failed: {}",
+                    build.verification.summary()
+                ));
+            }
+            host.set_cad_build(Arc::new(build))?;
+            let frame = host.capture_png(width, height)?;
+            self.capture_seq += 1;
+            let name = format!("capture-{:03}.png", self.capture_seq);
+            fs::write(dir.join(&name), &frame.png)
+                .map_err(|err| format!("failed to write capture image: {err}"))?;
+            let reason = "rustcoin3d offscreen render via OPUSCAD_EVAL_CAPTURE_HWND";
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&frame.png);
+            let capture_path = format!("captures/{name}");
+            self.captures.push(CaptureRecord {
+                width: frame.width,
+                height: frame.height,
+                bytes: frame.png.len(),
+                render_mode: CAPTURE_RENDER_REAL.to_string(),
+                render_reason: reason.to_string(),
+                capture_path: capture_path.clone(),
+            });
+            return Ok(CaptureOutput::real(
+                format!(
+                    "captured: yes\nwidth: {}\nheight: {}\ncapture_path: {capture_path}\nformat: png\nbytes: {}\ncapture_mode: {CAPTURE_RENDER_REAL}\ncapture_reason: {reason}",
+                    frame.width,
+                    frame.height,
+                    frame.png.len()
+                ),
+                Some(format!("data:image/png;base64,{encoded}")),
+                reason,
+            ));
+        }
+        self.capture_seq += 1;
+        let name = format!("capture-{:03}.png", self.capture_seq);
         let png: &[u8] = &[
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49,
             0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06,
@@ -456,19 +640,38 @@ impl ToolExecutor for HeadlessExecutor {
         ];
         fs::write(dir.join(&name), png)
             .map_err(|err| format!("failed to write capture image: {err}"))?;
-        Ok(harness_agent::tools::CaptureOutput {
-            output: format!(
-                "captured: yes\nwidth: {width}\nheight: {height}\ncapture_path: captures/{name}\nformat: png"
+        let reason = "headless evaluator has no viewport host; fixed 1x1 placeholder PNG (set OPUSCAD_EVAL_CAPTURE_HWND to a viewport parent window handle for real rustcoin3d capture)";
+        let capture_path = format!("captures/{name}");
+        self.captures.push(CaptureRecord {
+            width: 1,
+            height: 1,
+            bytes: png.len(),
+            render_mode: CAPTURE_RENDER_SIMULATED.to_string(),
+            render_reason: reason.to_string(),
+            capture_path: capture_path.clone(),
+        });
+        Ok(CaptureOutput::simulated(
+            format!(
+                "captured: yes\nwidth: 1\nheight: 1\nrequested_width: {width}\nrequested_height: {height}\ncapture_path: {capture_path}\nformat: png\nbytes: {}\ncapture_mode: {CAPTURE_RENDER_SIMULATED}\ncapture_reason: {reason}",
+                png.len()
             ),
-            image_data_url: Some(TINY_PNG_BASE64.to_string()),
-        })
+            Some(TINY_PNG_BASE64.to_string()),
+            reason,
+        ))
     }
 
     fn plugins(&self) -> PluginRegistry {
         self.plugins.clone()
     }
 
+    fn session_root(&self) -> Option<PathBuf> {
+        Some(self.root.join("sessions"))
+    }
+
     fn save_checkpoint(&mut self, id: &str) -> Result<(), String> {
+        if let Some(message) = self.take_fault(FaultTarget::Checkpoint) {
+            return Err(message);
+        }
         self.checkpoints
             .insert(id.to_string(), self.current.clone());
         Ok(())
@@ -480,10 +683,7 @@ impl ToolExecutor for HeadlessExecutor {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("checkpoint '{id}' was not saved"))?;
-        self.undo_stack.clear();
-        self.redo_stack.clear();
-        self.current = snapshot;
-        match &self.current {
+        let build = match &snapshot {
             Some(document) => {
                 let build = document.to_build()?;
                 if !build.verification.passed {
@@ -493,14 +693,93 @@ impl ToolExecutor for HeadlessExecutor {
                         build.verification.summary()
                     ));
                 }
-                self.last_build = Some(build.clone());
+                Some(build)
+            }
+            None => None,
+        };
+        if let Some(message) = self.take_fault(FaultTarget::ViewportAck) {
+            return Err(format!("viewport ACK rejected restored revision: {message}"));
+        }
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.current = snapshot;
+        match build {
+            Some(build) => {
+                self.refresh_evidence(&build);
                 Ok(Some(build))
             }
             None => {
                 self.last_build = None;
+                self.evidence = None;
                 Ok(None)
             }
         }
+    }
+
+    fn checkpoint_scope(&self) -> Option<(String, String, u64)> {
+        self.current.as_ref().map(|document| {
+            (
+                "e2e-tab".to_string(),
+                document.document_id().to_string(),
+                document.revision_id(),
+            )
+        })
+    }
+
+    fn active_evidence(&self) -> Option<harness_cad::EvidenceBundle> {
+        HeadlessExecutor::active_evidence(self)
+    }
+
+    fn state_summary(&self) -> String {
+        let mut lines = Vec::new();
+        if let Some(document) = self.current.as_ref() {
+            lines.push(format!(
+                "document_identity: {}@{} tab=e2e-tab",
+                document.document_id(),
+                document.revision_id()
+            ));
+            lines.push(format!(
+                "active_model: {} (kind: {}, source: {})",
+                document.meta().label,
+                document.meta().kind,
+                document.meta().source
+            ));
+            lines.push(format!("active_unit: {}", document.unit().as_str()));
+        } else {
+            lines.push("document_identity: none".to_string());
+            lines.push("active_model: none".to_string());
+        }
+        lines.push(self.selection_summary());
+        lines.join("\n")
+    }
+
+    fn selection_summary(&self) -> String {
+        let Some(target) = self.selection.as_ref() else {
+            return "selection: none".to_string();
+        };
+        let scope_matches = self
+            .current
+            .as_ref()
+            .map(|document| target.matches_scope(document.document_id(), document.revision_id()))
+            .unwrap_or(false);
+        let mut lines = vec![
+            format!("selection: {}", target.describe()),
+            format!(
+                "selection_target: kind={} face_id={} selection_id={} node={} document={} revision={}",
+                target.kind,
+                target.face_id,
+                target.selection_id,
+                target.node_id,
+                target.document_id,
+                target.revision_id
+            ),
+        ];
+        if scope_matches {
+            lines.push("selection_tools: geometry_face_measure / geometry_face_shell accept this selection_id while the document revision is unchanged; fail closed after a mutation.".to_string());
+        } else {
+            lines.push("selection_status: stale (target revision differs from the active document revision; re-pick the face before using face tools)".to_string());
+        }
+        lines.join("\n")
     }
 
     fn save_project(&mut self, filename: &str) -> Result<String, String> {
@@ -509,10 +788,9 @@ impl ToolExecutor for HeadlessExecutor {
         }
         let document = self.current_document()?;
         let file_name = project_file_name(filename)?;
-        let projects = self.root.join("projects");
-        fs::create_dir_all(&projects)
-            .map_err(|err| format!("failed to create projects directory: {err}"))?;
-        let info = document.save_project(&projects.join(&file_name))?;
+        let target =
+            harness_agent::path_policy::resolve_project_save_target(&self.root, &file_name)?;
+        let info = document.save_project(&target)?;
         Ok(format!(
             "saved_project: {}\npath: projects/{}\nfeatures: {}\nbytes: {}",
             file_name, file_name, info.feature_count, info.bytes
@@ -530,11 +808,24 @@ impl ToolExecutor for HeadlessExecutor {
 
     fn request_approval(&mut self, _request: &ApprovalRequest) -> Result<ApprovalDecision, String> {
         self.approval_requests += 1;
+        if let Some(message) = self.take_fault(FaultTarget::Approval) {
+            return Err(message);
+        }
         match self.approval_policy {
             ApprovalPolicy::ApproveAll => Ok(ApprovalDecision::Approved),
             ApprovalPolicy::DenyAll => {
                 self.denied_approvals += 1;
                 Ok(ApprovalDecision::deny("denied by benchmark policy"))
+            }
+            ApprovalPolicy::DenySecondHighRisk => {
+                if self.approval_requests >= 2 {
+                    self.denied_approvals += 1;
+                    Ok(ApprovalDecision::deny(
+                        "secondary confirmation denied by benchmark policy",
+                    ))
+                } else {
+                    Ok(ApprovalDecision::Approved)
+                }
             }
         }
     }

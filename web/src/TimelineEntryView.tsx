@@ -10,8 +10,80 @@ type TimelineEntryViewProps = {
   onPlanConfirm?: () => void;
   onPlanReject?: () => void;
   onRewindCheckpoint?: (checkpointId: string) => void;
+  onRetryTurn?: () => void;
+  onEditRequest?: () => void;
+  editAvailable?: boolean;
   planBusy?: boolean;
 };
+
+function prettyArgs(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return "{}";
+  }
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+type RecoveryProps = {
+  entry: TimelineEntry;
+  t: TranslateFn;
+  onRetryTurn?: () => void;
+  onEditRequest?: () => void;
+  editAvailable?: boolean;
+  onRewindCheckpoint?: (checkpointId: string) => void;
+};
+
+function RecoveryActions({
+  entry,
+  t,
+  onRetryTurn,
+  onEditRequest,
+  editAvailable,
+  onRewindCheckpoint,
+}: RecoveryProps) {
+  const failed = ["error", "denied", "cancelled", "interrupted", "expired"].includes(entry.status);
+  const stale =
+    entry.output.toLowerCase().includes("stale_revision") ||
+    entry.body.toLowerCase().includes("stale_revision");
+  if (!failed && !stale) {
+    return null;
+  }
+  const checkpoint = entry.checkpoint || (entry.kind === "result" ? entry.meta : "");
+  const showRetry = Boolean(onRetryTurn) && entry.kind !== "plan";
+  const showEdit = Boolean(onEditRequest) && Boolean(editAvailable);
+  const showRewind = Boolean(onRewindCheckpoint) && Boolean(checkpoint);
+  if (!showRetry && !showEdit && !showRewind) {
+    return null;
+  }
+  return (
+    <div className="recovery-actions">
+      <span className="recovery-label">{t("recovery.title")}</span>
+      {showRetry ? (
+        <button type="button" className="recovery-button" onClick={() => onRetryTurn?.()}>
+          {t("recovery.retry")}
+        </button>
+      ) : null}
+      {showEdit ? (
+        <button type="button" className="recovery-button" onClick={() => onEditRequest?.()}>
+          {t("recovery.edit")}
+        </button>
+      ) : null}
+      {showRewind ? (
+        <button
+          type="button"
+          className="recovery-button"
+          onClick={() => checkpoint && onRewindCheckpoint?.(checkpoint)}
+        >
+          {t("recovery.rewind", { id: checkpoint })}
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 function statusLabel(status: string, t: TranslateFn): string {
   switch (status) {
@@ -29,6 +101,10 @@ function statusLabel(status: string, t: TranslateFn): string {
       return t("status.denied");
     case "running":
       return t("status.running");
+    case "cancelled":
+      return t("status.cancelled");
+    case "skipped":
+      return t("status.skipped");
     default:
       return tr(t, `status.${status}`, status);
   }
@@ -44,6 +120,10 @@ function stepStatusLabel(status: string, t: TranslateFn): string {
       return t("plan.stepDone");
     case "error":
       return t("plan.stepError");
+    case "cancelled":
+      return t("plan.stepCancelled");
+    case "skipped":
+      return t("plan.stepSkipped");
     default:
       return status;
   }
@@ -155,9 +235,117 @@ function TimelineEntryView({
   onPlanConfirm,
   onPlanReject,
   onRewindCheckpoint,
+  onRetryTurn,
+  onEditRequest,
+  editAvailable,
   planBusy,
 }: TimelineEntryViewProps) {
   const { t } = useI18n();
+
+  if (entry.kind === "result") {
+    const bundle = entry.evidence ?? null;
+    const checks = bundle?.geometry.checks ?? [];
+    const passedChecks = checks.filter((check) => check.passed).length;
+    const intent = bundle?.intent ?? null;
+    const assertions = intent?.assertions ?? [];
+    const passedAssertions = assertions.filter((item) => item.passed).length;
+    const geometryTone = bundle ? (bundle.geometry.passed ? "is-pass" : "is-fail") : "is-none";
+    const intentTone = intent
+      ? intent.configured
+        ? intent.passed
+          ? "is-pass"
+          : "is-fail"
+        : "is-none"
+      : "is-none";
+    const intentText = intent
+      ? intent.configured
+        ? intent.passed
+          ? t("result.intentPass", {
+              pass: passedAssertions,
+              total: assertions.length,
+            })
+          : t("result.intentFail", {
+              fail: assertions.length - passedAssertions,
+              total: assertions.length,
+            })
+        : t("evidence.intentNotConfigured")
+      : t("context.verifyNone");
+    return (
+      <div className={`entry entry-result status-${entry.status}`}>
+        <div className="result-head">
+          <span className="row-title">{t("result.title")}</span>
+          <span className={`row-state state-${entry.status}`}>{statusLabel(entry.status, t)}</span>
+          {entry.checkpoint ? (
+            <span className="checkpoint-chip">{entry.checkpoint}</span>
+          ) : null}
+        </div>
+        <p className="result-body">{entry.body}</p>
+        {bundle ? (
+          <div className="result-grid">
+            <div className="result-item">
+              <span className="result-label">{t("result.geometry")}</span>
+              <span className={`result-value ${geometryTone}`}>
+                {bundle.geometry.passed
+                  ? t("evidence.geometryPass", { pass: passedChecks, total: checks.length })
+                  : t("evidence.geometryFail", {
+                      fail: checks.length - passedChecks,
+                      total: checks.length,
+                    })}
+              </span>
+            </div>
+            <div className="result-item">
+              <span className="result-label">{t("result.intent")}</span>
+              <span className={`result-value ${intentTone}`}>
+                {intentText}
+                {intent?.configured && intent.task ? ` (${intent.task})` : ""}
+              </span>
+            </div>
+            <div className="result-item">
+              <span className="result-label">{t("evidence.revision")}</span>
+              <span className="result-value">
+                {bundle.document_id}@{bundle.revision_id}
+              </span>
+            </div>
+            <div className="result-item">
+              <span className="result-label">{t("evidence.unit")}</span>
+              <span className="result-value">{bundle.unit}</span>
+            </div>
+            <div className="result-item">
+              <span className="result-label">{t("evidence.source")}</span>
+              <span className="result-value">
+                {bundle.source === "stored"
+                  ? t("evidence.sourceStored")
+                  : t("evidence.sourceRecomputed")}
+              </span>
+            </div>
+            {bundle.target ? (
+              <div className="result-item">
+                <span className="result-label">{t("evidence.target")}</span>
+                <span className="result-value">
+                  {bundle.target.kind} #{bundle.target.face_id}
+                  {bundle.target.selection_id ? ` (${bundle.target.selection_id})` : ""}
+                </span>
+              </div>
+            ) : null}
+            <div className="result-item">
+              <span className="result-label">{t("evidence.createdAt")}</span>
+              <span className="result-value">
+                {new Date(bundle.created_at).toLocaleString()}
+              </span>
+            </div>
+          </div>
+        ) : null}
+        <RecoveryActions
+          entry={entry}
+          t={t}
+          onRetryTurn={onRetryTurn}
+          onEditRequest={onEditRequest}
+          editAvailable={editAvailable}
+          onRewindCheckpoint={onRewindCheckpoint}
+        />
+      </div>
+    );
+  }
 
   if (entry.kind === "user") {
     return (
@@ -213,33 +401,97 @@ function TimelineEntryView({
       <ol className="plan-steps">
         {entry.steps.map((step) => (
           <li key={step.id} className={`plan-step step-${step.status}`}>
-            <span className="step-mark" />
-            <span className="step-label">{stepLabel(step.label, t)}</span>
-            <span className="step-state">{stepStatusLabel(step.status, t)}</span>
+            <div className="plan-step-row">
+              <span className="step-mark" />
+              <span className="step-label">
+                {step.tool ? (
+                  <>
+                    <code className="plan-step-tool">{step.tool}</code>
+                    {step.label ? ` - ${stepLabel(step.label, t)}` : ""}
+                  </>
+                ) : (
+                  stepLabel(step.label, t)
+                )}
+              </span>
+              <span className="step-state">{stepStatusLabel(step.status, t)}</span>
+            </div>
+            {step.args ? (
+              <div className="plan-step-detail">
+                <div className="plan-step-line">
+                  <span className="plan-key">{t("plan.arguments")}</span>
+                </div>
+                <pre className="plan-step-args">{prettyArgs(step.args)}</pre>
+                <div className="plan-step-meta">
+                  {step.target ? (
+                    <span>
+                      {t("plan.targetLabel")}: {step.target}
+                    </span>
+                  ) : null}
+                  {step.impact ? (
+                    <span>
+                      {t("plan.impact")}: {step.impact}
+                    </span>
+                  ) : null}
+                  {step.risk ? (
+                    <span>
+                      {t("plan.risk")}: {riskLabel(step.risk, t)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </li>
         ))}
       </ol>
     );
+    const planTarget = entry.document_id
+      ? `${entry.document_id}@${entry.revision_id ?? 0}`
+      : "";
     if (!live) {
       return (
         <details className={`entry entry-plan status-${entry.status}`}>
           <summary className="row-summary">{head}</summary>
+          {planTarget ? (
+            <p className="plan-target">{t("plan.targetDoc", { doc: planTarget })}</p>
+          ) : null}
           {steps}
+          <RecoveryActions
+            entry={entry}
+            t={t}
+            onRetryTurn={onRetryTurn}
+            onEditRequest={onEditRequest}
+            editAvailable={editAvailable}
+            onRewindCheckpoint={onRewindCheckpoint}
+          />
         </details>
       );
     }
+    const stale = entry.body.toLowerCase().includes("stale_revision");
     return (
       <div className={`entry entry-plan status-${entry.status}`}>
         {head}
+        {planTarget ? (
+          <p className="plan-target">{t("plan.targetDoc", { doc: planTarget })}</p>
+        ) : null}
         {steps}
         {pending ? (
           <>
             <p className="plan-note">{entry.body || t("plan.awaitingConfirmation")}</p>
+            {stale ? (
+              <RecoveryActions
+                entry={entry}
+                t={t}
+                onEditRequest={onEditRequest}
+                editAvailable={editAvailable}
+                onRewindCheckpoint={onRewindCheckpoint}
+              />
+            ) : null}
             <div className="plan-actions">
               <button
                 type="button"
                 className="plan-confirm"
-                disabled={planBusy}
+                disabled={planBusy || stale}
+                title={stale ? t("plan.staleConflict") : undefined}
                 onClick={() => onPlanConfirm?.()}
               >
                 {planBusy ? t("plan.confirming") : t("plan.confirm")}
@@ -291,6 +543,14 @@ function TimelineEntryView({
     const live = entry.status === "running" || entry.status === "pending";
     const failed = entry.status === "error" || entry.status === "denied";
     const digest = toolDigest(entry, verification, outputText);
+    const boundEvidence = entry.evidence ?? null;
+    const boundRevision = boundEvidence
+      ? `${boundEvidence.document_id}@${boundEvidence.revision_id}`
+      : entry.document_id
+        ? `${entry.document_id}@${entry.revision_id ?? 0}`
+        : envelope?.document_id
+          ? `${envelope.document_id}@${envelope.revision_id ?? 0}`
+          : "";
     const metrics: { key: string; value: string }[] = [];
     if (verification) {
       if (verification.volume) {
@@ -318,7 +578,7 @@ function TimelineEntryView({
             </span>
             {live || failed ? (
               <span className={`row-state state-${entry.status}`}>
-                {statusLabel(entry.meta || entry.status, t)}
+                {statusLabel(entry.status, t)}
               </span>
             ) : null}
             {verification ? (
@@ -397,6 +657,43 @@ function TimelineEntryView({
               {t("verification.editedFeature", { index: verification.editedFeature })}
             </p>
           ) : null}
+          {boundEvidence || boundRevision ? (
+            <p className="meta-line evidence-line">
+              {boundRevision ? (
+                <span>
+                  {t("evidence.revision")}: {boundRevision}
+                </span>
+              ) : null}
+              {boundEvidence ? (
+                <>
+                  <span>
+                    {t("result.geometry")}:{" "}
+                    {boundEvidence.geometry.passed ? "PASS" : "FAIL"}
+                  </span>
+                  <span>
+                    {t("result.intent")}:{" "}
+                    {boundEvidence.intent?.configured
+                      ? boundEvidence.intent.passed
+                        ? "PASS"
+                        : "FAIL"
+                      : t("evidence.intentNotConfigured")}
+                  </span>
+                  <span>
+                    {t("evidence.unit")}: {boundEvidence.unit}
+                  </span>
+                  <span>
+                    {t("evidence.source")}:{" "}
+                    {boundEvidence.source === "stored"
+                      ? t("evidence.sourceStored")
+                      : t("evidence.sourceRecomputed")}
+                  </span>
+                  <span>
+                    {t("result.checkpoint")}: {entry.checkpoint || boundEvidence.id}
+                  </span>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           {envelope && envelope.hints.length > 0 ? (
             <div className="note-line">
               <span className="line-label">{t("tool.hints")}</span>
@@ -421,6 +718,14 @@ function TimelineEntryView({
             <span className="line-label">{t("timeline.output")}</span>
             <pre className={`tool-code ${failed ? "is-error" : ""}`}>{outputText}</pre>
           </div>
+          <RecoveryActions
+            entry={entry}
+            t={t}
+            onRetryTurn={onRetryTurn}
+            onEditRequest={onEditRequest}
+            editAvailable={editAvailable}
+            onRewindCheckpoint={onRewindCheckpoint}
+          />
         </div>
       </details>
     );
@@ -438,6 +743,14 @@ function TimelineEntryView({
         {entry.body}
         {entry.status === "streaming" ? <span className="stream-caret" /> : null}
       </div>
+      <RecoveryActions
+        entry={entry}
+        t={t}
+        onRetryTurn={onRetryTurn}
+        onEditRequest={onEditRequest}
+        editAvailable={editAvailable}
+        onRewindCheckpoint={onRewindCheckpoint}
+      />
     </div>
   );
 }

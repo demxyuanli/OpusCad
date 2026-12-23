@@ -1,0 +1,61 @@
+{
+  "format": "opuscad-intent-spec",
+  "version": 1,
+  "task": "north-star-mounting-plate",
+  "prompt": "Create a 120 x 80 x 10 mm mounting plate with four 8 mm diameter through holes at (20,20), (100,20), (20,60), (100,60) and R3 fillets on the four vertical corners.",
+  "counterexample": "Any geometrically valid plate with a hole moved from its specified position must fail the intent check, for example moving the first hole to (30,20).",
+  "unit": "mm",
+  "assertions": [
+    {
+      "kind": "bounding_box",
+      "name": "plate_outline",
+      "expected": [120.0, 80.0, 10.0],
+      "tolerance": 0.5
+    },
+    {
+      "kind": "volume_range",
+      "name": "plate_volume",
+      "min": 93000.0,
+      "max": 95000.0
+    },
+    {
+      "kind": "hole_count",
+      "name": "four_holes",
+      "expected": 4
+    },
+    {
+      "kind": "hole_diameter",
+      "name": "eight_mm_holes",
+      "expected": 8.0,
+      "tolerance": 0.1
+    },
+    {
+      "kind": "hole_positions",
+      "name": "hole_pattern",
+      "positions": [
+        [20.0, 20.0, 5.0],
+        [100.0, 20.0, 5.0],
+        [20.0, 60.0, 5.0],
+        [100.0, 60.0, 5.0]
+      ],
+      "tolerance": 0.5
+    },
+    {
+      "kind": "through_hole",
+      "name": "holes_through_plate",
+      "expected": true
+    },
+    {
+      "kind": "fillet_radius",
+      "name": "corner_fillets",
+      "expected": 3.0,
+      "tolerance": 0.2,
+      "min_edges": 4
+    },
+    {
+      "kind": "min_wall_thickness",
+      "name": "hole_edge_margin",
+      "min": 10.0
+    }
+  ]
+}

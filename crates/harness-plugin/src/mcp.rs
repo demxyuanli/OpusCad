@@ -32,6 +32,21 @@ fn default_timeout_ms() -> u64 {
     DEFAULT_MCP_TIMEOUT_MS
 }
 
+/// Least-privilege capability declaration for an external MCP process.
+/// Launching a process requires `process: true`; network and filesystem
+/// capabilities are rejected unless the host grants them (none granted).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct McpCapabilities {
+    #[serde(default)]
+    pub process: bool,
+    #[serde(default)]
+    pub network: bool,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
+}
+
 /// Configuration for one external MCP server launched over stdio.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct McpServerConfig {
@@ -49,6 +64,8 @@ pub struct McpServerConfig {
     pub risk: String,
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
+    #[serde(default)]
+    pub capabilities: McpCapabilities,
 }
 
 impl McpServerConfig {
@@ -83,6 +100,40 @@ impl McpServerConfig {
                 "MCP server '{}' timeout_ms must be between 100 and 60000",
                 self.name
             ));
+        }
+        if !self.capabilities.process {
+            return Err(format!(
+                "MCP server '{}' must declare capabilities.process=true before launching an external process",
+                self.name
+            ));
+        }
+        if self.capabilities.network {
+            return Err(format!(
+                "MCP server '{}' requests network capability that is not granted by host policy",
+                self.name
+            ));
+        }
+        if !self.capabilities.files.is_empty() {
+            return Err(format!(
+                "MCP server '{}' requests filesystem capability that is not granted by host policy",
+                self.name
+            ));
+        }
+        for key in self.env.keys() {
+            if !self.capabilities.env.iter().any(|allowed| allowed == key) {
+                return Err(format!(
+                    "MCP server '{}' passes undeclared environment variable '{key}'",
+                    self.name
+                ));
+            }
+        }
+        for key in &self.capabilities.env {
+            if key.trim().is_empty() || key.contains('=') {
+                return Err(format!(
+                    "MCP server '{}' declares an invalid environment capability '{key}'",
+                    self.name
+                ));
+            }
         }
         Ok(())
     }
