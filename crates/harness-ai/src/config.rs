@@ -55,7 +55,8 @@ impl Default for ProviderConfig {
 impl ProviderConfig {
     pub fn from_env() -> Self {
         let mut config = Self::default();
-        let explicit_key = env_nonempty("THREED_EXPLORER_API_KEY")
+        let explicit_key = env_nonempty("OPUSCAD_API_KEY")
+            .or_else(|| env_nonempty("THREED_EXPLORER_API_KEY"))
             .or_else(|| env_nonempty("OPENAI_API_KEY"));
         if let Some(key) = explicit_key {
             config.api_key = key;
@@ -64,17 +65,20 @@ impl ProviderConfig {
             config.base_url = DEEPSEEK_BASE_URL.to_string();
             config.model = DEEPSEEK_MODEL.to_string();
         }
-        if let Some(base) = env_nonempty("THREED_EXPLORER_BASE_URL")
+        if let Some(base) = env_nonempty("OPUSCAD_BASE_URL")
+            .or_else(|| env_nonempty("THREED_EXPLORER_BASE_URL"))
             .or_else(|| env_nonempty("OPENAI_BASE_URL"))
         {
             config.base_url = base;
         }
-        if let Some(model) = env_nonempty("THREED_EXPLORER_MODEL")
+        if let Some(model) = env_nonempty("OPUSCAD_MODEL")
+            .or_else(|| env_nonempty("THREED_EXPLORER_MODEL"))
             .or_else(|| env_nonempty("OPENAI_MODEL"))
         {
             config.model = model;
         }
-        let explicit_mode = env_nonempty("THREED_EXPLORER_MODE")
+        let explicit_mode = env_nonempty("OPUSCAD_MODE")
+            .or_else(|| env_nonempty("THREED_EXPLORER_MODE"))
             .and_then(|value| normalize_mode(&value).map(|mode| mode.to_string()));
         config.mode = match explicit_mode {
             Some(mode) => mode,

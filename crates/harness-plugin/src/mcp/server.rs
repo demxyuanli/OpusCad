@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::MCP_PROTOCOL_VERSION;
 
-const SERVER_NAME: &str = "3dexplorer-echo-mcp";
+const SERVER_NAME: &str = "opuscad-echo-mcp";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Serve MCP JSON-RPC requests over stdin/stdout until stdin closes.

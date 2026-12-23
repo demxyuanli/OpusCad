@@ -289,7 +289,7 @@ fn verify_project_constraint_roundtrip(run: &ScenarioRun<'_>) -> Result<(), Stri
         .executor
         .sandbox_root()
         .join("projects")
-        .join("constraint_bench.3dxproj");
+        .join("constraint_bench.opuscad");
     let text = std::fs::read_to_string(&project)
         .map_err(|err| format!("constraint project was not saved: {err}"))?;
     for needle in [
@@ -316,7 +316,7 @@ fn verify_project_loft_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
         .executor
         .sandbox_root()
         .join("projects")
-        .join("loft_bench.3dxproj");
+        .join("loft_bench.opuscad");
     let text = std::fs::read_to_string(&project)
         .map_err(|err| format!("loft project was not saved: {err}"))?;
     for needle in ["\"op\": \"loft\"", "\"sections\"", "\"offset\": 2.0"] {

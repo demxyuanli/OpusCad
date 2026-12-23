@@ -107,7 +107,7 @@ fn verify_sketch_project_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> 
         .executor
         .sandbox_root()
         .join("projects")
-        .join("sketch_bench.3dxproj");
+        .join("sketch_bench.opuscad");
     let text = std::fs::read_to_string(&project)
         .map_err(|err| format!("sketch project was not saved: {err}"))?;
     for needle in ["\"version\": 5", "\"op\": \"revolve\"", "\"angle_deg\": 360.0"] {

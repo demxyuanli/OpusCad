@@ -1,5 +1,5 @@
 {
-  "format": "3dexplorer-eval-report",
+  "format": "opuscad-eval-report",
   "version": 1,
   "total": 100,
   "passed": 100,

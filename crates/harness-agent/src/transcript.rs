@@ -220,7 +220,7 @@ fn render_message(index: usize, message: &ChatMessage, out: &mut String) {
 /// Render the full conversation (timeline + raw model messages) as Markdown.
 pub fn render_markdown(snapshot: &HarnessSnapshot, messages: &[ChatMessage]) -> String {
     let mut out = String::new();
-    out.push_str("# 3DExplorer Conversation\n\n");
+    out.push_str("# OpusCAD Conversation\n\n");
     out.push_str(&format!("- Title: {}\n", snapshot.title));
     out.push_str(&format!("- Session: {}\n", snapshot.session_id));
     out.push_str(&format!("- Mode: {}\n", snapshot.mode.as_str()));

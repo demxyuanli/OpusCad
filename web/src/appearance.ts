@@ -32,7 +32,8 @@ export type FontFamilyPreset = {
   stack: string;
 };
 
-export const STORAGE_KEY = "3dexplorer.appearance.v1";
+export const STORAGE_KEY = "opuscad.appearance.v1";
+const LEGACY_STORAGE_KEY = "3dexplorer.appearance.v1";
 export const BASE_FONT_SIZE = 13;
 export const DEFAULT_FONT_SIZE = 14;
 export const MIN_FONT_SIZE = 12;
@@ -229,7 +230,9 @@ export function loadAppearance(): AppearanceSettings {
     return DEFAULT_APPEARANCE;
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) {
       return DEFAULT_APPEARANCE;
     }

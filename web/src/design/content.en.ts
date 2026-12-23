@@ -2,7 +2,7 @@ import type { DesignDocumentContent } from "./types";
 
 const content: DesignDocumentContent = {
   badge: "DESIGN BLUEPRINT / v2.0 / D1–D4 CONFIRMED",
-  title: "3DExplorer · AI CAD Agent Harness",
+  title: "OpusCAD · AI CAD Agent Harness",
   subtitle:
     "A clean, recognizable workbench where a language model plans, a B-Rep kernel verifies, and every modeling turn is replayable.",
   meta: [
@@ -541,7 +541,7 @@ const content: DesignDocumentContent = {
       verified: "5/5 verified",
     },
     layout: {
-      windowTitle: "3DExplorer / AI CAD Agent Harness",
+      windowTitle: "OpusCAD / AI CAD Agent Harness",
       rail: "Navigation",
       agent: "Agent task stream",
       viewport: "Viewport",

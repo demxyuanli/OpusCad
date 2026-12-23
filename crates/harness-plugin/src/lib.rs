@@ -11,12 +11,13 @@ use serde_json::{json, Value};
 mod mcp;
 
 pub use mcp::{
-    serve_stdio_echo, McpServerConfig, DEFAULT_MCP_TIMEOUT_MS, MCP_PROTOCOL_VERSION,
-    MCP_SERVER_FORMAT,
+    serve_stdio_echo, McpServerConfig, DEFAULT_MCP_TIMEOUT_MS, LEGACY_MCP_SERVER_FORMAT,
+    MCP_PROTOCOL_VERSION, MCP_SERVER_FORMAT,
 };
 pub(crate) use mcp::McpClient;
 
-pub const PLUGIN_FORMAT: &str = "3dexplorer-tool-plugin";
+pub const PLUGIN_FORMAT: &str = "opuscad-tool-plugin";
+pub const LEGACY_PLUGIN_FORMAT: &str = "3dexplorer-tool-plugin";
 pub const PLUGIN_VERSION: u32 = 1;
 
 pub const RISK_AUTO: &str = "auto";
@@ -89,7 +90,7 @@ impl PluginRegistry {
     }
 
     pub fn register_manifest(&mut self, manifest: &PluginManifest) -> Result<(), String> {
-        if manifest.format != PLUGIN_FORMAT {
+        if manifest.format != PLUGIN_FORMAT && manifest.format != LEGACY_PLUGIN_FORMAT {
             return Err(format!(
                 "unsupported plugin manifest format '{}'",
                 manifest.format
@@ -151,7 +152,8 @@ impl PluginRegistry {
             .map_err(|err| format!("failed to read plugin manifest '{}': {err}", path.display()))?;
         let value: Value = serde_json::from_str(&text)
             .map_err(|err| format!("invalid plugin manifest '{}': {err}", path.display()))?;
-        if value.get("format").and_then(Value::as_str) == Some(MCP_SERVER_FORMAT) {
+        let format = value.get("format").and_then(Value::as_str);
+        if format == Some(MCP_SERVER_FORMAT) || format == Some(LEGACY_MCP_SERVER_FORMAT) {
             let config: McpServerConfig = serde_json::from_value(value).map_err(|err| {
                 format!("invalid MCP server config '{}': {err}", path.display())
             })?;

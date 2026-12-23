@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::session::HarnessSnapshot;
 use crate::session_db;
 
-pub const SESSION_FORMAT: &str = "3dexplorer-harness-session";
+pub const SESSION_FORMAT: &str = "opuscad-harness-session";
+pub const LEGACY_SESSION_FORMAT: &str = "3dexplorer-harness-session";
 pub const SESSION_VERSION: u32 = 1;
 pub const SESSION_FILE_NAME: &str = "session.json";
 
@@ -76,7 +77,7 @@ pub fn read_session_file(path: &Path) -> Result<(HarnessSnapshot, Vec<ChatMessag
         .map_err(|err| format!("failed to read session file '{}': {err}", path.display()))?;
     let mut file: SessionFile = serde_json::from_str(&text)
         .map_err(|err| format!("invalid session file '{}': {err}", path.display()))?;
-    if file.format != SESSION_FORMAT {
+    if file.format != SESSION_FORMAT && file.format != LEGACY_SESSION_FORMAT {
         return Err(format!("unsupported session format: {}", file.format));
     }
     if file.version > SESSION_VERSION {

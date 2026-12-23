@@ -119,7 +119,7 @@ impl HarnessSnapshot {
         };
         snapshot.push_entry(TimelineEntry {
             kind: "assistant".to_string(),
-            title: "3DExplorer CAD Agent".to_string(),
+            title: "OpusCAD CAD Agent".to_string(),
             body: "Ready. I run a configurable model-provider agent loop with streaming tool calls and four work modes: Ask (read-only), Plan (confirm before writes), Build (default), and Inspect (measure and view). Configure an OpenAI-compatible endpoint in Provider settings, or use the local fallback, then describe a CAD model or viewport command.".to_string(),
             status: "info".to_string(),
             meta: "agent harness".to_string(),

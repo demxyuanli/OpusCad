@@ -10,7 +10,7 @@ use crate::feature::{
     normalize_constrained_profile, normalize_loft_sections, normalize_sketch_holes,
     normalize_sketch_path, validate_extrude, validate_revolve, validate_wedge, BooleanOp, Feature,
     LoftSection, Plane, ProjectFile, ProjectInfo, RevolveAxis, SketchConstraint,
-    MIN_PROJECT_VERSION, PROJECT_FORMAT, PROJECT_VERSION,
+    LEGACY_PROJECT_FORMAT, MIN_PROJECT_VERSION, PROJECT_FORMAT, PROJECT_VERSION,
 };
 use crate::io::{ImportFormat, ImportedShape};
 use crate::model::BuildMeta;
@@ -377,7 +377,7 @@ impl CadDocument {
     }
 
     pub fn from_project(project: ProjectFile, import_root: Option<&Path>) -> Result<Self, String> {
-        if project.format != PROJECT_FORMAT {
+        if project.format != PROJECT_FORMAT && project.format != LEGACY_PROJECT_FORMAT {
             return Err(format!("unsupported project format: {}", project.format));
         }
         if project.version < MIN_PROJECT_VERSION || project.version > PROJECT_VERSION {

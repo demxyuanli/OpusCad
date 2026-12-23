@@ -8,9 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{DocumentTabInfo, DocumentWorkspace};
 
-const WORKSPACE_FORMAT: &str = "3dexplorer-document-workspace";
+const WORKSPACE_FORMAT: &str = "opuscad-document-workspace";
+const LEGACY_WORKSPACE_FORMAT: &str = "3dexplorer-document-workspace";
 const WORKSPACE_VERSION: u32 = 1;
-const CHECKPOINT_FORMAT: &str = "3dexplorer-checkpoint";
+const CHECKPOINT_FORMAT: &str = "opuscad-checkpoint";
+const LEGACY_CHECKPOINT_FORMAT: &str = "3dexplorer-checkpoint";
 const CHECKPOINT_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

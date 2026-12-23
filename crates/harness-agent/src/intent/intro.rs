@@ -51,7 +51,7 @@ pub(super) fn build_intro(actions: &[Action]) -> String {
                 rotate_deg[2]
             ),
             Action::SaveProject { filename } => format!(
-                "Understood. I will save the current CAD project as '{filename}.3dxproj' in the sandbox projects directory. This needs your approval."
+                "Understood. I will save the current CAD project as '{filename}.opuscad' in the sandbox projects directory. This needs your approval."
             ),
             Action::LoadProject { path } => format!(
                 "Understood. I will load project '{path}' from the sandbox projects directory and replay its feature history. This needs your approval."

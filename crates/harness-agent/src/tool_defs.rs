@@ -449,7 +449,7 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
                 "properties": {
                     "filename": {
                         "type": "string",
-                        "description": "Plain project name without path separators; the .3dxproj extension is appended when missing.",
+                        "description": "Plain project name without path separators; the .opuscad extension is appended when missing.",
                     },
                 },
                 "required": ["filename"],
@@ -464,7 +464,7 @@ fn base_tool_definitions() -> Vec<ToolDefinition> {
                 "properties": {
                     "filename": {
                         "type": "string",
-                        "description": "Project file name such as part or part.3dxproj, or a sandbox-relative path such as projects/part.3dxproj.",
+                        "description": "Project file name such as part or part.opuscad, or a sandbox-relative path such as projects/part.opuscad.",
                     },
                 },
                 "required": ["filename"],

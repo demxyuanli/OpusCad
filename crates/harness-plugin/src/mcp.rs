@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 
 pub use server::serve_stdio_echo;
 
-pub const MCP_SERVER_FORMAT: &str = "3dexplorer-mcp-server";
+pub const MCP_SERVER_FORMAT: &str = "opuscad-mcp-server";
+pub const LEGACY_MCP_SERVER_FORMAT: &str = "3dexplorer-mcp-server";
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const DEFAULT_MCP_TIMEOUT_MS: u64 = 8000;
 
@@ -52,7 +53,7 @@ pub struct McpServerConfig {
 
 impl McpServerConfig {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.format != MCP_SERVER_FORMAT {
+        if self.format != MCP_SERVER_FORMAT && self.format != LEGACY_MCP_SERVER_FORMAT {
             return Err(format!(
                 "unsupported MCP server config format '{}'",
                 self.format
@@ -204,7 +205,7 @@ impl McpClient {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": {},
                 "clientInfo": {
-                    "name": "3dexplorer",
+                    "name": "opuscad",
                     "version": env!("CARGO_PKG_VERSION")
                 }
             }),

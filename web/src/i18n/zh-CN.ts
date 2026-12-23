@@ -444,7 +444,7 @@ const zhCN: Record<MessageKey, string> = {
     "尚未运行基准测试。点击“运行基准测试”执行无头场景套件。报告格式与 benchmarks/baseline.json 中的 harness-eval 基线文件一致。",
 
   "sandbox.loadHintProject": "加载该工程并重放其特性历史",
-  "sandbox.loadHintProjectInvalid": "仅可加载 .3dxproj 工程文件",
+  "sandbox.loadHintProjectInvalid": "仅可加载 .opuscad 工程文件",
   "sandbox.loadHintImport": "让智能体导入该文件",
   "sandbox.loadHintImportInvalid": "仅可加载 STEP 和 BREP 文件",
   "sandbox.load": "加载",

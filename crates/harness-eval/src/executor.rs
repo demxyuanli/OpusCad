@@ -120,7 +120,7 @@ impl HeadlessExecutor {
     pub fn new() -> Result<Self, String> {
         let id = NEXT_SANDBOX_ID.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "3dexplorer-eval-{}-{}",
+            "opuscad-eval-{}-{}",
             std::process::id(),
             id
         ));
@@ -374,9 +374,16 @@ impl HeadlessExecutor {
             self.root.join(candidate)
         };
         if !joined.exists() && joined.extension().is_none() {
-            let with_ext = joined.with_extension("3dxproj");
-            if with_ext.exists() {
-                joined = with_ext;
+            let current =
+                joined.with_extension(harness_cad::PROJECT_EXTENSION.trim_start_matches('.'));
+            if current.exists() {
+                joined = current;
+            } else {
+                let legacy = joined
+                    .with_extension(harness_cad::LEGACY_PROJECT_EXTENSION.trim_start_matches('.'));
+                if legacy.exists() {
+                    joined = legacy;
+                }
             }
         }
         let canonical = joined

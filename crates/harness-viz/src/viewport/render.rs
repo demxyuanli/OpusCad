@@ -269,7 +269,7 @@ impl ViewportApp {
         }
         let attributes = platform::attach_parent(
             Window::default_attributes()
-                .with_title("3DExplorer Viewport")
+                .with_title("OpusCAD Viewport")
                 .with_decorations(false)
                 .with_resizable(false)
                 .with_visible(false)

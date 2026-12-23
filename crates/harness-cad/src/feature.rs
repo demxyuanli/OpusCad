@@ -20,7 +20,10 @@ pub(crate) use ops::{
     validate_fillet, validate_multi_transform, validate_revolve, validate_shell, validate_wedge,
 };
 
-pub const PROJECT_FORMAT: &str = "3dexplorer-cad-project";
+pub const PROJECT_FORMAT: &str = "opuscad-cad-project";
+pub const LEGACY_PROJECT_FORMAT: &str = "3dexplorer-cad-project";
+pub const PROJECT_EXTENSION: &str = ".opuscad";
+pub const LEGACY_PROJECT_EXTENSION: &str = ".3dxproj";
 /// Current project format version (v5 adds sketch-driven extrude and revolve features).
 pub const PROJECT_VERSION: u32 = 5;
 pub const MIN_PROJECT_VERSION: u32 = 1;

@@ -29,6 +29,7 @@ fn main() {
     }
     tauri::Builder::default()
         .setup(|app| {
+            sandbox::migrate_legacy_app_data(app.handle());
             let parent_hwnd = platform::viewport_parent_handle(app.handle())?;
             let host = ViewportHost::new(parent_hwnd)?;
             let app_handle = app.handle().clone();
@@ -137,5 +138,5 @@ fn main() {
             eval_host::save_eval_report
         ])
         .run(tauri::generate_context!())
-        .expect("failed to run 3DExplorer desktop host");
+        .expect("failed to run OpusCAD desktop host");
 }

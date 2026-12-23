@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "3DExplorer",
+  "productName": "OpusCAD",
   "version": "0.1.0",
-  "identifier": "com.explorer.threed",
+  "identifier": "com.opuscad.desktop",
   "build": {
     "frontendDist": "../../web/dist"
   },
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "3DExplorer - CAD Agent Harness",
+        "title": "OpusCAD - CAD Agent Harness",
         "width": 1440,
         "height": 880,
         "minWidth": 1080,

@@ -18,9 +18,9 @@ export interface HelpGuideContent {
 
 const zhCN: HelpGuideContent = {
   kicker: "应用帮助 / 快速上手",
-  title: "3DExplorer 使用指南",
+  title: "OpusCAD 使用指南",
   summary:
-    "3DExplorer 是一个基于 dogs B-Rep 内核与 rustcoin3d 视口的 AI CAD 智能体工作台。本页带你走完建模、审批、特征编辑、文件交换与评测的主流程。",
+    "OpusCAD 是一个基于 dogs B-Rep 内核与 rustcoin3d 视口的 AI CAD 智能体工作台。本页带你走完建模、审批、特征编辑、文件交换与评测的主流程。",
   sections: [
     {
       id: "start",
@@ -63,7 +63,7 @@ const zhCN: HelpGuideContent = {
               index: "05",
               tag: "文件",
               title: "保存、导出与重新加载",
-              body: "在“工作区”Dock 导入 STEP / BREP、保存或加载 .3dxproj 工程、打开沙箱目录。工程文件（格式 v5）保存完整特征历史、草图拉伸/旋转/放样/路径扫掠特征（含约束、内孔与组合操作）、命名参数表达式与特征绑定，重新加载时按历史重放。",
+              body: "在“工作区”Dock 导入 STEP / BREP、保存或加载 .opuscad 工程、打开沙箱目录。工程文件（格式 v5）保存完整特征历史、草图拉伸/旋转/放样/路径扫掠特征（含约束、内孔与组合操作）、命名参数表达式与特征绑定，重新加载时按历史重放。",
             },
             {
               index: "06",
@@ -180,9 +180,9 @@ const zhCN: HelpGuideContent = {
 
 const en: HelpGuideContent = {
   kicker: "App help / Quick start",
-  title: "3DExplorer user guide",
+  title: "OpusCAD user guide",
   summary:
-    "3DExplorer is an AI CAD agent workbench built on the dogs B-Rep kernel and the rustcoin3d viewport. This page walks through modeling, approvals, feature editing, file exchange, and evaluation.",
+    "OpusCAD is an AI CAD agent workbench built on the dogs B-Rep kernel and the rustcoin3d viewport. This page walks through modeling, approvals, feature editing, file exchange, and evaluation.",
   sections: [
     {
       id: "start",
@@ -226,7 +226,7 @@ const en: HelpGuideContent = {
               index: "05",
               tag: "FILES",
               title: "Save, export, and reload",
-              body: "Use the Workspace dock to import STEP / BREP, save or load .3dxproj projects, and open the sandbox folders. Project files (format v5) store the full feature history, sketch extrude/revolve/loft/path_sweep features (including optional constraints, inner holes, sections, paths, ruled options, and combine operations), named parameter expressions, and feature bindings, and replay them on load.",
+              body: "Use the Workspace dock to import STEP / BREP, save or load .opuscad projects, and open the sandbox folders. Project files (format v5) store the full feature history, sketch extrude/revolve/loft/path_sweep features (including optional constraints, inner holes, sections, paths, ruled options, and combine operations), named parameter expressions, and feature bindings, and replay them on load.",
             },
             {
               index: "06",

@@ -91,7 +91,7 @@ function Titlebar({ subtitle, onOpenHelp }: TitlebarProps) {
         <span className="brand-mark">
           <CubeIcon size={15} />
         </span>
-        <span className="brand-title">3DExplorer</span>
+        <span className="brand-title">OpusCAD</span>
         {subtitle ? <span className="brand-sub">{subtitle}</span> : null}
       </div>
       <div className="window-controls">

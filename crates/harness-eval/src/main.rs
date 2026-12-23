@@ -1,4 +1,4 @@
-//! Command line runner for the 3DExplorer CAD agent benchmark.
+//! Command line runner for the OpusCAD CAD agent benchmark.
 
 use std::env;
 use std::path::PathBuf;

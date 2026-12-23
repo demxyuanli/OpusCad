@@ -585,10 +585,12 @@ fn project_file_name(raw: &str) -> Result<String, String> {
         err.replace("export filename", "project name")
             .replace("export", "project")
     })?;
-    let suffix = ".3dxproj";
-    if base.to_ascii_lowercase().ends_with(suffix) {
+    let lower = base.to_ascii_lowercase();
+    if lower.ends_with(harness_cad::PROJECT_EXTENSION)
+        || lower.ends_with(harness_cad::LEGACY_PROJECT_EXTENSION)
+    {
         Ok(base)
     } else {
-        Ok(format!("{base}{suffix}"))
+        Ok(format!("{base}{}", harness_cad::PROJECT_EXTENSION))
     }
 }

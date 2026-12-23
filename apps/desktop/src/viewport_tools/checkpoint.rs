@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::ViewportTools;
 
-const CHECKPOINT_FORMAT: &str = "3dexplorer-checkpoint";
+const CHECKPOINT_FORMAT: &str = "opuscad-checkpoint";
+const LEGACY_CHECKPOINT_FORMAT: &str = "3dexplorer-checkpoint";
 const CHECKPOINT_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -59,7 +60,7 @@ impl ViewportTools {
         };
         let file: CheckpointFile = serde_json::from_str(&text)
             .map_err(|err| format!("invalid checkpoint '{id}': {err}"))?;
-        if file.format != CHECKPOINT_FORMAT {
+        if file.format != CHECKPOINT_FORMAT && file.format != LEGACY_CHECKPOINT_FORMAT {
             return Err(format!("unsupported checkpoint format: {}", file.format));
         }
         if file.version > CHECKPOINT_VERSION {

@@ -74,7 +74,7 @@ fn verify_archive_roundtrip(run: &ScenarioRun<'_>) -> Result<(), String> {
     let sessions_dir = run.executor.sandbox_root().join("sessions");
     let snapshot = sample_snapshot();
     let messages = sample_messages();
-    let workspace = r#"{"format":"3dexplorer-document-workspace","version":1,"tabs":[]}"#;
+    let workspace = r#"{"format":"opuscad-document-workspace","version":1,"tabs":[]}"#;
     let cp1 = r#"{"checkpoint":"CP-01","marker":"one"}"#;
     let cp2 = r#"{"checkpoint":"CP-02","marker":"two"}"#;
 
@@ -509,9 +509,9 @@ fn verify_backup_restore_lifecycle(run: &ScenarioRun<'_>) -> Result<(), String> 
     let exports_dir = run.executor.sandbox_root().join("exports");
     let snapshot = sample_snapshot();
     let messages = sample_messages();
-    let workspace = r#"{"format":"3dexplorer-document-workspace","version":1,"marker":"original"}"#;
+    let workspace = r#"{"format":"opuscad-document-workspace","version":1,"marker":"original"}"#;
     let mutated_workspace =
-        r#"{"format":"3dexplorer-document-workspace","version":1,"marker":"mutated"}"#;
+        r#"{"format":"opuscad-document-workspace","version":1,"marker":"mutated"}"#;
     let cp1 = r#"{"checkpoint":"CP-01","version":1}"#;
 
     session_db::save_active_session(&sessions_dir, &snapshot, &messages)?;

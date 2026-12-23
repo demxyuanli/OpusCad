@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the main 3DExplorer window",
+  "description": "Default capability for the main OpusCAD window",
   "windows": ["main"],
   "permissions": [
     "core:default",

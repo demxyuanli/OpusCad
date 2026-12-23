@@ -15,7 +15,8 @@ pub use document::CadDocument;
 pub use feature::{
     BooleanOp, BooleanOperand, DocumentHistory, Feature, FeatureEdit, FeatureTarget,
     HistoryFeature, LoftSection, MirrorPlane, Plane, ProjectFile, ProjectInfo, RevolveAxis,
-    SketchPlane, PROJECT_FORMAT, PROJECT_VERSION,
+    SketchPlane, LEGACY_PROJECT_EXTENSION, LEGACY_PROJECT_FORMAT, PROJECT_EXTENSION,
+    PROJECT_FORMAT, PROJECT_VERSION,
 };
 pub use parameters::{
     ParameterBinding, ParameterDef, ParameterInfo, AXIS_PARAMETERS, BINDABLE_PARAMETERS,

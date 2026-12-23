@@ -156,7 +156,7 @@ fn verify_project_parameter_roundtrip(run: &ScenarioRun<'_>) -> Result<(), Strin
         .executor
         .sandbox_root()
         .join("projects")
-        .join("param_bench.3dxproj");
+        .join("param_bench.opuscad");
     let text = std::fs::read_to_string(&project)
         .map_err(|err| format!("parameter project was not saved: {err}"))?;
     for needle in [

@@ -2,7 +2,7 @@ import type { DesignDocumentContent } from "./types";
 
 const content: DesignDocumentContent = {
   badge: "设计蓝图 / v2.0 / D1–D4 已确认",
-  title: "3DExplorer · AI CAD Agent Harness",
+  title: "OpusCAD · AI CAD Agent Harness",
   subtitle: "一个干净、整洁、辨识度高的专业工作台：模型负责规划，B-Rep 内核负责验证，每一轮建模都可回放。",
   meta: [
     { label: "产品定位", value: "AI CAD Agent Harness" },
@@ -467,7 +467,7 @@ const content: DesignDocumentContent = {
       verified: "5/5 通过",
     },
     layout: {
-      windowTitle: "3DExplorer / AI CAD Agent Harness",
+      windowTitle: "OpusCAD / AI CAD Agent Harness",
       rail: "导航",
       agent: "Agent 任务流",
       viewport: "视口",

@@ -7,11 +7,57 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+const LEGACY_APP_IDENTIFIER: &str = "com.explorer.threed";
+
 pub fn sandbox_root(app: &AppHandle) -> PathBuf {
     app.path()
         .app_data_dir()
         .map(|dir| dir.join("sandbox"))
-        .unwrap_or_else(|_| std::env::temp_dir().join("3DExplorer-sandbox"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("OpusCAD-sandbox"))
+}
+
+/// Copy sandbox data and provider config from the pre-rename application directory once.
+pub fn migrate_legacy_app_data(app: &AppHandle) {
+    let mut roots: Vec<(PathBuf, bool)> = Vec::new();
+    if let Ok(dir) = app.path().app_data_dir() {
+        roots.push((dir, true));
+    }
+    if let Ok(dir) = app.path().app_config_dir() {
+        roots.push((dir, false));
+    }
+    for (new_root, is_data) in roots {
+        let Some(parent) = new_root.parent() else {
+            continue;
+        };
+        let legacy_root = parent.join(LEGACY_APP_IDENTIFIER);
+        if !legacy_root.is_dir() {
+            continue;
+        }
+        if is_data && new_root.join("sandbox").exists() {
+            continue;
+        }
+        if !is_data && new_root.join("provider.json").exists() {
+            continue;
+        }
+        if let Err(err) = copy_tree(&legacy_root, &new_root) {
+            eprintln!("failed to migrate legacy app data: {err}");
+        }
+    }
+}
+
+fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&from, &to)?;
+        } else if !to.exists() {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -71,11 +117,13 @@ pub fn project_file_name(raw: &str) -> Result<String, String> {
     if reserved {
         return Err(format!("project name is a reserved device name: {trimmed}"));
     }
-    let suffix = ".3dxproj";
-    if name.to_ascii_lowercase().ends_with(suffix) {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(harness_cad::PROJECT_EXTENSION)
+        || lower.ends_with(harness_cad::LEGACY_PROJECT_EXTENSION)
+    {
         Ok(name)
     } else {
-        Ok(format!("{name}{suffix}"))
+        Ok(format!("{name}{}", harness_cad::PROJECT_EXTENSION))
     }
 }
 
@@ -108,9 +156,15 @@ pub fn resolve_project_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
         root.join(candidate)
     };
     if !joined.exists() && joined.extension().is_none() {
-        let with_ext = joined.with_extension("3dxproj");
-        if with_ext.exists() {
-            joined = with_ext;
+        let current = joined.with_extension(harness_cad::PROJECT_EXTENSION.trim_start_matches('.'));
+        if current.exists() {
+            joined = current;
+        } else {
+            let legacy =
+                joined.with_extension(harness_cad::LEGACY_PROJECT_EXTENSION.trim_start_matches('.'));
+            if legacy.exists() {
+                joined = legacy;
+            }
         }
     }
     let canonical = joined

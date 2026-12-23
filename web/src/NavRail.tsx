@@ -8,11 +8,15 @@ import {
   type ViewportStatus,
 } from "./types";
 
-export const RAIL_STORAGE_KEY = "3dexplorer.rail.collapsed.v1";
+export const RAIL_STORAGE_KEY = "opuscad.rail.collapsed.v1";
+const LEGACY_RAIL_STORAGE_KEY = "3dexplorer.rail.collapsed.v1";
 
 export function loadRailCollapsed(): boolean {
   try {
-    return window.localStorage.getItem(RAIL_STORAGE_KEY) === "1";
+    const value =
+      window.localStorage.getItem(RAIL_STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_RAIL_STORAGE_KEY);
+    return value === "1";
   } catch {
     return false;
   }

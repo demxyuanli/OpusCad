@@ -462,7 +462,7 @@ const en = {
     "No benchmark run yet. Click Run benchmark to execute the headless scenario suite. The report format matches the harness-eval baseline artifact in benchmarks/baseline.json.",
 
   "sandbox.loadHintProject": "Load this project and replay its feature history",
-  "sandbox.loadHintProjectInvalid": "Only .3dxproj project files can be loaded",
+  "sandbox.loadHintProjectInvalid": "Only .opuscad project files can be loaded",
   "sandbox.loadHintImport": "Ask the agent to import this file",
   "sandbox.loadHintImportInvalid": "Only STEP and BREP files can be loaded",
   "sandbox.load": "Load",

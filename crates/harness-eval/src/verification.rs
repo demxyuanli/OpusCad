@@ -113,9 +113,9 @@ pub(crate) fn verify_project_save_load(run: &ScenarioRun<'_>) -> Result<(), Stri
         .executor
         .sandbox_root()
         .join("projects")
-        .join("bench.3dxproj");
+        .join("bench.opuscad");
     if !project.is_file() {
-        return Err("project file projects/bench.3dxproj was not saved".to_string());
+        return Err("project file projects/bench.opuscad was not saved".to_string());
     }
     if !run.executor.history_snapshot().can_undo {
         return Err("loaded project should remain undoable".to_string());
@@ -134,7 +134,7 @@ pub(crate) fn verify_legacy_project_v1_migration(
         .executor
         .sandbox_root()
         .join("projects")
-        .join("upgraded.3dxproj");
+        .join("upgraded.opuscad");
     let text = std::fs::read_to_string(&upgraded)
         .map_err(|err| format!("upgraded project was not saved: {err}"))?;
     if !text.contains("\"version\": 5") {
@@ -152,9 +152,9 @@ pub(crate) fn verify_import_project_replay(run: &ScenarioRun<'_>) -> Result<(), 
         .executor
         .sandbox_root()
         .join("projects")
-        .join("imported.3dxproj");
+        .join("imported.opuscad");
     if !project.is_file() {
-        return Err("project file projects/imported.3dxproj was not saved".to_string());
+        return Err("project file projects/imported.opuscad was not saved".to_string());
     }
     let history = run.executor.history_snapshot();
     let Some(first) = history.features.first() else {

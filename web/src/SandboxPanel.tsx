@@ -66,7 +66,8 @@ export function isImportableFile(name: string): boolean {
 
 function loadableInDir(dir: SandboxDir, file: SandboxFile): boolean {
   if (dir === "projects") {
-    return file.name.toLowerCase().endsWith(".3dxproj");
+    const lower = file.name.toLowerCase();
+    return lower.endsWith(".opuscad") || lower.endsWith(".3dxproj");
   }
   return isImportableFile(file.name);
 }

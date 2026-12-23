@@ -5,7 +5,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const REPORT_FORMAT: &str = "3dexplorer-eval-report";
+pub const REPORT_FORMAT: &str = "opuscad-eval-report";
+pub const LEGACY_REPORT_FORMAT: &str = "3dexplorer-eval-report";
 pub const REPORT_VERSION: u32 = 1;
 
 /// Outcome of one benchmark scenario.
@@ -107,7 +108,7 @@ impl BenchmarkReport {
         let report: Self = serde_json::from_str(&text).map_err(|err| {
             format!("invalid baseline report '{}': {err}", path.display())
         })?;
-        if report.format != REPORT_FORMAT {
+        if report.format != REPORT_FORMAT && report.format != LEGACY_REPORT_FORMAT {
             return Err(format!("unsupported report format: {}", report.format));
         }
         if report.version != REPORT_VERSION {
@@ -120,7 +121,7 @@ impl BenchmarkReport {
     }
 }
 
-pub const DRIFT_REPORT_FORMAT: &str = "3dexplorer-eval-drift-report";
+pub const DRIFT_REPORT_FORMAT: &str = "opuscad-eval-drift-report";
 pub const DRIFT_REPORT_VERSION: u32 = 1;
 
 /// Aggregate metric drift between current and baseline reports.
